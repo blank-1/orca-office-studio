@@ -1,6 +1,8 @@
 /**
- * Read-only XMind mind map viewer for Orca custom editor frames.
- * Supports modern `.xmind` (ZIP with content.json / content.xml) and legacy raw-XML `.xmind`.
+ * Lightweight XMind mind map editor/viewer for Orca custom editor frames.
+ * - Modern `.xmind` with `content.json`: edit titles, add/delete topics, move order via
+ *   parent commands, collapse/expand, undo/redo and lossless zip save back to Orca.
+ * - Legacy `content.xml` / raw XML files: read-only fallback.
  */
 
 import { JSZip } from "./vendor/jszip.mjs";
@@ -9,12 +11,23 @@ import { onLanguageChange, t } from "./i18n.mjs";
 
 const PALETTE = ["#2563eb", "#0d9488", "#d97706", "#dc2626", "#7c3aed", "#0891b2", "#db2777", "#4d7c0f"];
 const TOPIC_GAP_X = 56;
-const TOPIC_GAP_Y = 12;
+const TOPIC_GAP_Y = 14;
 const MAP_PADDING = 32;
+const CHILD_BUCKETS = ["attached", "detached", "summary", "callout"];
+
+function newTopicId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  } catch {
+    // ignore
+  }
+  return `topic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function topicFromJson(raw) {
   if (!raw || typeof raw !== "object") return null;
   const node = {
+    _raw: raw,
     id: raw.id ? String(raw.id) : "",
     title: String(raw.title ?? "").trim(),
     notes: "",
@@ -30,7 +43,7 @@ function topicFromJson(raw) {
   if (typeof fill === "string" && fill.startsWith("#")) node.color = fill;
   const children = raw.children;
   if (children && typeof children === "object") {
-    for (const key of ["attached", "detached", "summary", "callout"]) {
+    for (const key of CHILD_BUCKETS) {
       const list = children[key];
       if (!Array.isArray(list)) continue;
       for (const child of list) {
@@ -60,6 +73,7 @@ function topicFromXml(el) {
     title = titleEl ? titleEl.textContent || "" : el.getAttribute("title") || "";
   }
   const node = {
+    _raw: null,
     id: el.getAttribute("id") || "",
     title: String(title).trim(),
     notes: "",
@@ -171,7 +185,10 @@ function collectCollapsible(node, path, out) {
   }
 }
 
-export async function mountXmindViewer(container, { bytes, fileType, initialSheetIndex = 0 }) {
+export async function mountXmindViewer(
+  container,
+  { bytes, fileType, readOnly = false, initialSheetIndex = 0, onDirty, onSaveRequest } = {},
+) {
   container.innerHTML = `
     <div class="editor-root xm-root">
       <header class="toolbar xm-toolbar">
@@ -185,6 +202,16 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
           <button data-act="xm-fit" class="btn btn-icon icon-btn" title="适应窗口">${ICONS.fit}</button>
           <button data-act="xm-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
           <span data-role="xm-zoom" class="meta-text">100%</span>
+        </div>
+        <div class="divider xm-edit-divider" hidden></div>
+        <div class="toolbar-group xm-edit-group" data-role="xm-edit-group" hidden>
+          <button data-act="xm-undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)">${ICONS.undo}</button>
+          <button data-act="xm-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
+          <button data-act="xm-add-child" class="btn btn-icon icon-btn" title="新增子主题">${ICONS.plus}</button>
+          <button data-act="xm-add-sibling" class="btn btn-icon icon-btn" title="新增同级主题">${ICONS.duplicate}</button>
+          <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
+          <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
+          <button data-act="xm-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
@@ -210,6 +237,8 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
   const viewportEl = rootEl.querySelector('[data-role="xm-viewport"]');
   const scalerEl = rootEl.querySelector('[data-role="xm-scaler"]');
   const mapEl = rootEl.querySelector('[data-role="xmind-map"]');
+  const editGroupEl = rootEl.querySelector('[data-role="xm-edit-group"]');
+  const editDividerEl = rootEl.querySelector(".xm-edit-divider");
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let sheets = [];
@@ -220,6 +249,16 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
   let mapWidth = 0;
   let mapHeight = 0;
   let disposed = false;
+  let editable = false;
+  let rawData = null;
+  let zip = null;
+  let sourceBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+  let selectedJson = null;
+  let renderedNodes = [];
+  let finishInlineEdit = null;
+  const undoStack = [];
+  const redoStack = [];
+
   const offLanguage = onLanguageChange(() => {
     if (!disposed && sheets.length) renderSheet();
   });
@@ -250,12 +289,12 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     viewportEl.scrollTop = Math.max(0, (scaledH - viewportEl.clientHeight) / 2);
   }
 
-  /** Readable default: fit the map width, never below 60% zoom; vertical scroll is expected. */
+  /** Readable default: fit the map width, never below 50% zoom; vertical scroll is expected. */
   function fitWidth() {
     if (!mapWidth || !mapHeight) return;
     const viewportW = viewportEl.clientWidth;
     if (viewportW < 20) return;
-    zoom = Math.min(1, Math.max(0.6, (viewportW - 32) / mapWidth));
+    zoom = Math.min(1, Math.max(0.35, (viewportW - 32) / mapWidth));
     userZoomed = false;
     applyZoom();
     centerScroll();
@@ -281,11 +320,25 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     applyZoom();
   }
 
-  function buildVisibleTree(raw, path) {
+  function rebuildSheetsFromRaw() {
+    if (!Array.isArray(rawData)) return;
+    sheets = rawData
+      .map((sheet, index) => ({
+        title: String(sheet?.title || `Sheet ${index + 1}`),
+        root: topicFromJson(sheet?.rootTopic),
+      }))
+      .filter((sheet) => sheet.root);
+    if (!sheets.length) throw new Error(t("未找到思维导图内容", "No mind map content found"));
+    sheetIndex = Math.min(Math.max(0, sheetIndex), sheets.length - 1);
+  }
+
+  function buildVisibleTree(raw, path, parent = null) {
     const hasChildren = raw.children.length > 0;
     const isCollapsed = hasChildren && collapsed.has(path);
     const node = {
       raw,
+      json: raw._raw || null,
+      parent,
       path,
       title: raw.title || "",
       hasChildren,
@@ -301,9 +354,233 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
       branchIndex: 0,
     };
     if (!isCollapsed) {
-      node.children = raw.children.map((child, index) => buildVisibleTree(child, `${path}.${index}`));
+      node.children = raw.children.map((child, index) => buildVisibleTree(child, `${path}.${index}`, node));
     }
     return node;
+  }
+
+  function findVisibleNode(json) {
+    return renderedNodes.find((node) => node.json === json) || null;
+  }
+
+  function childListOf(raw, create = false) {
+    if (!raw || typeof raw !== "object") return null;
+    if (!raw.children || typeof raw.children !== "object") {
+      if (!create) return null;
+      raw.children = {};
+    }
+    if (!Array.isArray(raw.children.attached)) {
+      if (!create) return null;
+      raw.children.attached = [];
+    }
+    return raw.children.attached;
+  }
+
+  function insertSiblingAfter(parentRaw, targetRaw, newRaw) {
+    const buckets = parentRaw?.children;
+    if (!buckets || typeof buckets !== "object") return false;
+    for (const key of CHILD_BUCKETS) {
+      const list = buckets[key];
+      if (!Array.isArray(list)) continue;
+      const idx = list.indexOf(targetRaw);
+      if (idx !== -1) {
+        list.splice(idx + 1, 0, newRaw);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function removeFromParent(parentRaw, targetRaw) {
+    const buckets = parentRaw?.children;
+    if (!buckets || typeof buckets !== "object") return false;
+    for (const key of CHILD_BUCKETS) {
+      const list = buckets[key];
+      if (!Array.isArray(list)) continue;
+      const idx = list.indexOf(targetRaw);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function updateEditButtons() {
+    if (!editable) return;
+    const rootRaw = sheets[sheetIndex]?.root?._raw || null;
+    const hasSelection = Boolean(selectedJson);
+    qAct("xm-undo").disabled = undoStack.length === 0;
+    qAct("xm-redo").disabled = redoStack.length === 0;
+    qAct("xm-add-child").disabled = !hasSelection;
+    qAct("xm-add-sibling").disabled = !hasSelection || selectedJson === rootRaw;
+    qAct("xm-rename").disabled = !hasSelection;
+    qAct("xm-delete").disabled = !hasSelection || selectedJson === rootRaw;
+  }
+
+  function applyMutation(mutator, { select } = {}) {
+    if (!editable || !rawData) return;
+    undoStack.push(JSON.stringify(rawData));
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    mutator();
+    rebuildSheetsFromRaw();
+    if (select !== undefined) selectedJson = select;
+    renderSheet();
+    onDirty?.();
+  }
+
+  function startInlineEdit(node) {
+    if (!editable || !node || !node.json || !node.el) return;
+    const label = node.el.querySelector(".xm-label");
+    if (!label || label.querySelector("input")) return;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "xm-inline-input";
+    input.value = node.title || "";
+    input.setAttribute("data-i18n-skip", "");
+    label.textContent = "";
+    label.appendChild(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      if (finishInlineEdit === commitFn) finishInlineEdit = null;
+      const value = input.value.trim();
+      if (commit && value && value !== node.title) {
+        applyMutation(() => {
+          node.json.title = value;
+        });
+      } else {
+        renderSheet();
+      }
+    };
+    const commitFn = () => finish(true);
+    finishInlineEdit = commitFn;
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.addEventListener("dblclick", (event) => event.stopPropagation());
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+  }
+
+  function addChildTopic() {
+    if (!selectedJson) return;
+    const newRaw = { id: newTopicId(), title: t("新主题", "New topic") };
+    applyMutation(() => {
+      const list = childListOf(selectedJson, true);
+      list.push(newRaw);
+    }, { select: newRaw });
+  }
+
+  function addSiblingTopic() {
+    if (!selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    const parent = node?.parent;
+    if (!parent || !parent.json) return;
+    const newRaw = { id: newTopicId(), title: t("新主题", "New topic") };
+    applyMutation(() => {
+      const ok = insertSiblingAfter(parent.json, selectedJson, newRaw);
+      if (!ok) {
+        const list = childListOf(parent.json, true);
+        list.push(newRaw);
+      }
+    }, { select: newRaw });
+  }
+
+  function deleteSelectedTopic() {
+    if (!selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    const parent = node?.parent;
+    if (!parent || !parent.json) return;
+    const parentJson = parent.json;
+    applyMutation(() => {
+      removeFromParent(parentJson, selectedJson);
+    }, { select: parentJson });
+  }
+
+  function renameSelectedTopic() {
+    if (!selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    if (node) startInlineEdit(node);
+  }
+
+  function undo() {
+    if (!editable || !undoStack.length) return;
+    const current = JSON.stringify(rawData);
+    rawData = JSON.parse(undoStack.pop());
+    redoStack.push(current);
+    rebuildSheetsFromRaw();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    renderSheet();
+    onDirty?.();
+  }
+
+  function redo() {
+    if (!editable || !redoStack.length) return;
+    const current = JSON.stringify(rawData);
+    rawData = JSON.parse(redoStack.pop());
+    undoStack.push(current);
+    rebuildSheetsFromRaw();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    renderSheet();
+    onDirty?.();
+  }
+
+  function commitPendingEdits() {
+    const fn = finishInlineEdit;
+    if (fn) {
+      finishInlineEdit = null;
+      fn();
+    }
+  }
+
+  async function exportBytes() {
+    if (!editable || !zip || !rawData) {
+      return sourceBytes.buffer.slice(
+        sourceBytes.byteOffset,
+        sourceBytes.byteOffset + sourceBytes.byteLength,
+      );
+    }
+    zip.file("content.json", JSON.stringify(rawData), { compression: "DEFLATE" });
+    return await zip.generateAsync({ type: "arraybuffer" });
+  }
+
+  function onKeyDown(event) {
+    if (!editable || disposed) return;
+    const target = event.target;
+    const typing =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      Boolean(target?.isContentEditable);
+    const mod = event.ctrlKey || event.metaKey;
+    const key = String(event.key || "").toLowerCase();
+    if (mod && key === "s") {
+      // Orca's native save shortcut emits editor.flush, which commits and syncs.
+      return;
+    } else if (mod && key === "z" && !typing) {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if ((key === "delete" || key === "backspace") && !typing && selectedJson) {
+      if (selectedJson !== (sheets[sheetIndex]?.root?._raw || null)) {
+        event.preventDefault();
+        deleteSelectedTopic();
+      }
+    } else if (key === "f2" && !typing && selectedJson) {
+      event.preventDefault();
+      renameSelectedTopic();
+    }
   }
 
   function renderSheet() {
@@ -322,6 +599,7 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
       for (const child of node.children) assignDepth(child, depth + 1);
     };
     assignDepth(rootTree, 0);
+    renderedNodes = allNodes;
     rootTree.branchIndex = -1;
 
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -335,14 +613,42 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
       if (node.depth === 0) el.classList.add("xm-root-node");
       if (node.hasChildren) el.classList.add("xm-has-children");
       if (node.collapsed) el.classList.add("xm-collapsed");
-      el.textContent = node.title || t("未命名", "Untitled");
+      if (editable && node.json && node.json === selectedJson) el.classList.add("xm-selected");
+      const label = document.createElement("span");
+      label.className = "xm-label";
+      label.textContent = node.title || t("未命名", "Untitled");
+      el.appendChild(label);
+      if (node.hasChildren) {
+        const toggle = document.createElement("span");
+        toggle.className = "xm-toggle";
+        toggle.textContent = node.collapsed ? "+" : "−";
+        toggle.title = node.collapsed ? t("展开", "Expand") : t("折叠", "Collapse");
+        toggle.addEventListener("click", (event) => {
+          event.stopPropagation();
+          if (collapsed.has(node.path)) collapsed.delete(node.path);
+          else collapsed.add(node.path);
+          renderSheet();
+        });
+        el.appendChild(toggle);
+      }
       if (node.raw.notes) el.title = node.raw.notes;
       el.addEventListener("click", (event) => {
         event.stopPropagation();
+        if (editable) {
+          if (node.json && selectedJson !== node.json) {
+            selectedJson = node.json;
+            renderSheet();
+          }
+          return;
+        }
         if (!node.hasChildren) return;
         if (collapsed.has(node.path)) collapsed.delete(node.path);
         else collapsed.add(node.path);
         renderSheet();
+      });
+      el.addEventListener("dblclick", (event) => {
+        event.stopPropagation();
+        if (editable) startInlineEdit(node);
       });
       node.el = el;
       mapEl.appendChild(el);
@@ -391,10 +697,9 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     rootTree.side = "root";
     rootTree.branchIndex = -1;
 
-    const rootChildren = rootTree.children;
     const rightChildren = [];
     const leftChildren = [];
-    rootChildren.forEach((child, index) => {
+    rootTree.children.forEach((child, index) => {
       if (index % 2 === 0) rightChildren.push({ child, index });
       else leftChildren.push({ child, index });
     });
@@ -414,7 +719,7 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     layoutSide(rightChildren, "right");
     layoutSide(leftChildren, "left");
 
-    // Branch colors: root children in palette order, descendants inherit.
+    // Branch colors: root children in palette order; descendants inherit.
     const colorFor = (node) => {
       if (node.depth === 0) return "";
       if (node.raw.color) return node.raw.color;
@@ -479,6 +784,7 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
       }
     }
     applyZoom();
+    updateEditButtons();
   }
 
   qAct("xm-zoom-out").addEventListener("click", () => setZoom(zoom / 1.2));
@@ -496,21 +802,75 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     collapsed = new Set(next);
     renderSheet();
   });
+  qAct("xm-undo").addEventListener("click", () => undo());
+  qAct("xm-redo").addEventListener("click", () => redo());
+  qAct("xm-add-child").addEventListener("click", () => addChildTopic());
+  qAct("xm-add-sibling").addEventListener("click", () => addSiblingTopic());
+  qAct("xm-rename").addEventListener("click", () => renameSelectedTopic());
+  qAct("xm-delete").addEventListener("click", () => deleteSelectedTopic());
+  qAct("xm-save").addEventListener("click", () => {
+    commitPendingEdits();
+    onSaveRequest?.();
+  });
   sheetSelectEl.addEventListener("change", () => {
     sheetIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), sheets.length - 1);
     collapsed = new Set();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    undoStack.length = 0;
+    redoStack.length = 0;
     renderSheet();
     fitWidth();
   });
 
+  let keyListenerAttached = false;
   let editor;
   try {
-    sheets = await parseXmind(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    sourceBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    try {
+      zip = await JSZip.loadAsync(sourceBytes);
+    } catch {
+      zip = null;
+    }
+    if (zip) {
+      const jsonFile = zip.file("content.json");
+      if (jsonFile) {
+        const parsed = JSON.parse(await jsonFile.async("string"));
+        rawData = Array.isArray(parsed) ? parsed : [parsed];
+        sheets = rawData
+          .map((sheet, index) => ({
+            title: String(sheet?.title || `Sheet ${index + 1}`),
+            root: topicFromJson(sheet?.rootTopic),
+          }))
+          .filter((sheet) => sheet.root);
+        editable = sheets.length > 0 && !readOnly;
+      }
+    }
+    if (!sheets.length) {
+      sheets = await parseXmind(sourceBytes);
+      editable = false;
+    }
     if (!sheets.length) throw new Error(t("未找到思维导图内容", "No mind map content found"));
     if (disposed) {
-      return { kind: "xmind", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
+      return {
+        kind: "xmind",
+        getState: () => ({}),
+        setSaveState,
+        commitPendingEdits() {},
+        dispose() {},
+      };
+    }
+    if (editable) {
+      editGroupEl.hidden = false;
+      editGroupEl.style.display = "";
+      editDividerEl.hidden = false;
+      editDividerEl.style.display = "";
+      savePillEl.textContent = t("已保存", "Saved");
+      selectedJson = sheets[0]?.root?._raw || null;
+    } else {
+      savePillEl.textContent = t("只读", "Read-only");
     }
     sheetIndex = Math.min(Math.max(0, initialSheetIndex || 0), sheets.length - 1);
+    if (editable) selectedJson = sheets[sheetIndex]?.root?._raw || null;
     if (sheets.length > 1) {
       sheetSelectEl.hidden = false;
       for (let index = 0; index < sheets.length; index++) {
@@ -525,6 +885,16 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     viewportEl.hidden = false;
     renderSheet();
     fitWidth();
+    if (editable && typeof window !== "undefined") {
+      window.addEventListener("keydown", onKeyDown);
+      keyListenerAttached = true;
+    }
+    const cleanup = () => {
+      disposed = true;
+      offLanguage();
+      if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
+      rootEl.remove();
+    };
     let fitRaf = 0;
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(() => {
@@ -544,13 +914,12 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
         kind: "xmind",
         getState: () => ({ sheetIndex }),
         setSaveState,
-        commitPendingEdits: () => {},
+        commitPendingEdits,
+        exportBytes,
         dispose: () => {
-          disposed = true;
-          offLanguage();
           cancelAnimationFrame(fitRaf);
           ro.disconnect();
-          rootEl.remove();
+          cleanup();
         },
       };
     } else {
@@ -558,12 +927,9 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
         kind: "xmind",
         getState: () => ({ sheetIndex }),
         setSaveState,
-        commitPendingEdits: () => {},
-        dispose: () => {
-          disposed = true;
-          offLanguage();
-          rootEl.remove();
-        },
+        commitPendingEdits,
+        exportBytes,
+        dispose: cleanup,
       };
     }
   } catch (err) {
@@ -574,7 +940,12 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
       kind: "xmind",
       getState: () => ({}),
       setSaveState,
-      commitPendingEdits: () => {},
+      commitPendingEdits() {},
+      exportBytes: async () =>
+        sourceBytes.buffer.slice(
+          sourceBytes.byteOffset,
+          sourceBytes.byteOffset + sourceBytes.byteLength,
+        ),
       dispose: () => {
         disposed = true;
         offLanguage();

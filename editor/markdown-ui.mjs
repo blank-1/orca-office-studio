@@ -341,8 +341,7 @@ export async function mountMarkdownEditor(
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (mod && key === "s") {
-      event.preventDefault();
-      if (!readOnly) onSaveRequest?.();
+      // Orca's save shortcut emits editor.flush, which commits and syncs.
       return;
     }
     if (!mod || readOnly) return;

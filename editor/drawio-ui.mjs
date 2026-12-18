@@ -1,10 +1,14 @@
 /**
- * Read-only draw.io (.drawio) diagram viewer for Orca custom editor frames.
- * Supports uncompressed and deflate+base64 compressed pages, basic vertex/edge shapes and labels.
+ * Draw.io diagram editor built on the official draw.io viewer bundle
+ * (jgraph/drawio, Apache-2.0) and its bundled mxGraph editing engine.
+ *
+ * Rendering fidelity comes from the official viewer/static shapes. Editing uses
+ * mxGraph APIs (select/move/resize inline, label editing, add shape/text/edge,
+ * duplicate/delete, native undo manager) and saves back to the original file.
  */
 
 import { ICONS } from "./icons.mjs";
-import { t } from "./i18n.mjs";
+import { onLanguageChange, t } from "./i18n.mjs";
 
 function localTag(el) {
   return String(el.localName || el.nodeName || "").replace(/^.*:/, "");
@@ -14,85 +18,14 @@ function childEls(el, tag) {
   return Array.from(el.children || []).filter((child) => !tag || localTag(child) === tag);
 }
 
-function escapeXml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+function serializeXml(node) {
+  return new XMLSerializer().serializeToString(node);
 }
 
-function safeColor(value, fallback) {
-  const color = String(value ?? "").trim();
-  if (!color) return fallback;
-  if (color === "none" || color === "transparent") return "none";
-  if (/^#[0-9a-fA-F]{3,8}$/.test(color)) return color;
-  if (/^rgba?\(\s*[\d.\s,%]+\)$/i.test(color)) return color;
-  if (/^[a-zA-Z]{3,20}$/.test(color)) return color;
-  return fallback;
-}
-
-function parseStyle(styleText) {
-  const style = {};
-  for (const part of String(styleText || "").split(";")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq === -1) style[trimmed] = "1";
-    else style[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
-  }
-  return style;
-}
-
-function flag(style, key) {
-  const value = style[key];
-  return value === "1" || value === "true" || value === "";
-}
-
-function plainLabel(value) {
-  return String(value ?? "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/div>\s*<div[^>]*>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/g, "'")
-    .trim();
-}
-
-function charWidth(ch, fontSize) {
-  return /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/.test(ch)
-    ? fontSize
-    : fontSize * 0.58;
-}
-
-function wrapLabel(text, maxWidth, fontSize) {
-  const result = [];
-  for (const rawLine of text.split("\n")) {
-    if (!rawLine) {
-      result.push("");
-      continue;
-    }
-    let line = "";
-    let width = 0;
-    for (const ch of rawLine) {
-      const w = charWidth(ch, fontSize);
-      if (line && width + w > maxWidth) {
-        result.push(line);
-        line = ch;
-        width = w;
-      } else {
-        line += ch;
-        width += w;
-      }
-    }
-    result.push(line);
-  }
-  return result.slice(0, 12);
+function parseXmlDocument(text) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.getElementsByTagName("parsererror").length) throw new Error("Invalid draw.io XML");
+  return doc;
 }
 
 async function decodeCompressedDiagram(text) {
@@ -105,12 +38,6 @@ async function decodeCompressedDiagram(text) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   const decoded = await new Response(stream).text();
   return decodeURIComponent(decoded);
-}
-
-function parseXmlDocument(text) {
-  const doc = new DOMParser().parseFromString(text, "application/xml");
-  if (doc.getElementsByTagName("parsererror").length) throw new Error("Invalid draw.io XML");
-  return doc;
 }
 
 async function extractModelElement(diagramEl) {
@@ -127,299 +54,85 @@ async function extractModelElement(diagramEl) {
   return all.find((el) => localTag(el) === "mxGraphModel") || doc.documentElement;
 }
 
-function buildPage(modelEl) {
-  const cells = Array.from(modelEl.getElementsByTagName("*")).filter((el) => localTag(el) === "mxCell");
-  const vertices = new Map();
-  const edges = [];
-
-  for (const cell of cells) {
-    const id = cell.getAttribute("id") || "";
-    const parent = cell.getAttribute("parent") || "";
-    const value = cell.getAttribute("value") || "";
-    const style = parseStyle(cell.getAttribute("style") || "");
-    const isVertex = cell.getAttribute("vertex") === "1";
-    const isEdge = cell.getAttribute("edge") === "1";
-    if (isVertex) {
-      const geometry = childEls(cell, "mxGeometry")[0];
-      if (!geometry) continue;
-      const x = Number(geometry.getAttribute("x")) || 0;
-      const y = Number(geometry.getAttribute("y")) || 0;
-      const w = Math.max(1, Number(geometry.getAttribute("width")) || 0);
-      const h = Math.max(1, Number(geometry.getAttribute("height")) || 0);
-      vertices.set(id, { id, parent, value, style, x, y, w, h, absX: x, absY: y });
-    } else if (isEdge) {
-      const geometry = childEls(cell, "mxGeometry")[0];
-      const points = [];
-      let sourcePoint = null;
-      let targetPoint = null;
-      if (geometry) {
-        for (const child of Array.from(geometry.children || [])) {
-          if (localTag(child) === "Array" && child.getAttribute("as") === "points") {
-            for (const pt of childEls(child, "mxPoint")) {
-              points.push({ x: Number(pt.getAttribute("x")) || 0, y: Number(pt.getAttribute("y")) || 0 });
-            }
-          } else if (localTag(child) === "mxPoint") {
-            const as = child.getAttribute("as");
-            const pt = { x: Number(child.getAttribute("x")) || 0, y: Number(child.getAttribute("y")) || 0 };
-            if (as === "sourcePoint") sourcePoint = pt;
-            else if (as === "targetPoint") targetPoint = pt;
-          }
-        }
-      }
-      edges.push({
-        id,
-        parent,
-        value,
-        style,
-        source: cell.getAttribute("source") || "",
-        target: cell.getAttribute("target") || "",
-        points,
-        sourcePoint,
-        targetPoint,
-      });
-    }
-  }
-
-  const resolving = new Set();
-  const resolveAbs = (id) => {
-    const v = vertices.get(id);
-    if (!v) return { x: 0, y: 0 };
-    if (v._abs) return { x: v.absX, y: v.absY };
-    if (resolving.has(id)) return { x: v.x, y: v.y };
-    resolving.add(id);
-    const parentV = v.parent && vertices.get(v.parent) ? resolveAbs(v.parent) : { x: 0, y: 0 };
-    v.absX = parentV.x + v.x;
-    v.absY = parentV.y + v.y;
-    v._abs = true;
-    resolving.delete(id);
-    return { x: v.absX, y: v.absY };
-  };
-  for (const id of vertices.keys()) resolveAbs(id);
-  for (const v of vertices.values()) {
-    v.x = v.absX;
-    v.y = v.absY;
-  }
-
-  return { vertices, edges };
+function nextCellId() {
+  return `cell-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function boxAnchor(vertex, towardX, towardY) {
-  const cx = vertex.x + vertex.w / 2;
-  const cy = vertex.y + vertex.h / 2;
-  const dx = towardX - cx;
-  const dy = towardY - cy;
-  if (!dx && !dy) return { x: cx, y: cy };
-  const sx = dx !== 0 ? vertex.w / 2 / Math.abs(dx) : Infinity;
-  const sy = dy !== 0 ? vertex.h / 2 / Math.abs(dy) : Infinity;
-  const scale = Math.min(sx, sy, 1);
-  return { x: cx + dx * scale, y: cy + dy * scale };
+function countVertices(model) {
+  if (!model || !model.cells) return 0;
+  let total = 0;
+  for (const id of Object.keys(model.cells)) {
+    const cell = model.cells[id];
+    if (cell && model.isVertex(cell)) total++;
+  }
+  return total;
 }
 
-function styleAnchor(vertex, style, prefix, towardX, towardY) {
-  const ex = Number.parseFloat(style[`${prefix}X`]);
-  const ey = Number.parseFloat(style[`${prefix}Y`]);
-  if (Number.isFinite(ex) && Number.isFinite(ey)) {
-    return { x: vertex.x + vertex.w * ex, y: vertex.y + vertex.h * ey };
-  }
-  return boxAnchor(vertex, towardX, towardY);
-}
-
-function renderLabelLines(value, maxWidth, fontSize) {
-  const label = plainLabel(value);
-  if (!label) return [];
-  return wrapLabel(label, maxWidth, fontSize);
-}
-
-function buildSvg(page) {
-  const { vertices, edges } = page;
-  const parts = [];
-  const edgeGeometry = [];
-
-  for (const edge of edges) {
-    const style = edge.style;
-    const source = edge.source ? vertices.get(edge.source) : null;
-    const target = edge.target ? vertices.get(edge.target) : null;
-    const sourcePoint = source
-      ? { x: source.x + source.w / 2, y: source.y + source.h / 2 }
-      : edge.sourcePoint || edge.points[0] || null;
-    const targetPoint = target
-      ? { x: target.x + target.w / 2, y: target.y + target.h / 2 }
-      : edge.targetPoint || edge.points[edge.points.length - 1] || null;
-    if (!sourcePoint || !targetPoint) continue;
-    const firstToward = edge.points[0] || targetPoint;
-    const lastToward = edge.points[edge.points.length - 1] || sourcePoint;
-    const start = source
-      ? styleAnchor(source, style, "exit", firstToward.x, firstToward.y)
-      : sourcePoint;
-    const end = target ? styleAnchor(target, style, "entry", lastToward.x, lastToward.y) : targetPoint;
-    const pts = [start, ...edge.points, end];
-    const color = safeColor(style.strokeColor, "#4b5563");
-    const width = Math.max(1, Number.parseFloat(style.strokeWidth) || 1.5);
-    const dashed = flag(style, "dashed") ? ' stroke-dasharray="6 4"' : "";
-    const opacity = Math.max(0, Math.min(1, (Number.parseFloat(style.opacity ?? "100") || 100) / 100));
-    const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
-    parts.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round" opacity="${opacity}"${dashed}/>`);
-    if (style.endArrow !== "none" && style.endFill !== "0") {
-      const a = edge.points.length ? end : targetPoint;
-      const prev = edge.points.length ? edge.points[edge.points.length - 1] : start;
-      const angle = Math.atan2(a.y - prev.y, a.x - prev.x);
-      const size = 9 + width * 2;
-      const p1 = `${(a.x + Math.cos(angle + Math.PI * 0.82) * size).toFixed(1)},${(a.y + Math.sin(angle + Math.PI * 0.82) * size).toFixed(1)}`;
-      const p2 = `${(a.x + Math.cos(angle - Math.PI * 0.82) * size).toFixed(1)},${(a.y + Math.sin(angle - Math.PI * 0.82) * size).toFixed(1)}`;
-      parts.push(`<polygon points="${a.x.toFixed(1)},${a.y.toFixed(1)} ${p1} ${p2}" fill="${color}" opacity="${opacity}"/>`);
-    }
-    const label = plainLabel(edge.value);
-    if (label) {
-      const mid = edge.points.length ? edge.points[Math.floor(edge.points.length / 2)] : { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-      const fontSize = Number.parseFloat(style.fontSize) || 11;
-      const lines = label.split("\n");
-      const lineHeight = fontSize * 1.25;
-      const tspans = lines
-        .map((line, i) => `<tspan x="${mid.x.toFixed(1)}" ${i === 0 ? `y="${(mid.y - (lines.length - 1) * lineHeight / 2 + fontSize * 0.35).toFixed(1)}"` : `dy="${lineHeight}"`}>${escapeXml(line)}</tspan>`)
-        .join("");
-      parts.push(`<text text-anchor="middle" font-size="${fontSize}" fill="${safeColor(style.fontColor, "#374151")}" font-family="Segoe UI, sans-serif">${tspans}</text>`);
-    }
-    edgeGeometry.push(start, end, ...edge.points);
-  }
-
-  for (const vertex of vertices.values()) {
-    const style = vertex.style;
-    const textOnly = flag(style, "text");
-    const fillColor = safeColor(style.fillColor, "#ffffff");
-    const strokeColor = safeColor(style.strokeColor, "#4b5563");
-    const hasFill = !textOnly && fillColor !== "none";
-    const hasStroke = !textOnly && strokeColor !== "none";
-    const strokeWidth = Math.max(1, Number.parseFloat(style.strokeWidth) || 1.4);
-    const opacity = Math.max(0, Math.min(1, (Number.parseFloat(style.opacity ?? "100") || 100) / 100));
-    const dash = flag(style, "dashed") ? ' stroke-dasharray="6 4"' : "";
-    const fillOpacity = Number.parseFloat(style.fillOpacity);
-    const fillAttr = hasFill ? `fill="${fillColor}"${Number.isFinite(fillOpacity) ? ` fill-opacity="${Math.max(0, Math.min(1, fillOpacity))}"` : ""}` : 'fill="none"';
-    const strokeAttr = hasStroke ? `stroke="${strokeColor}" stroke-width="${strokeWidth}"${dash}` : 'stroke="none"';
-    const x = vertex.x;
-    const y = vertex.y;
-    const w = vertex.w;
-    const h = vertex.h;
-
-    if (!textOnly) {
-      if (flag(style, "ellipse") || style.shape === "ellipse") {
-        parts.push(`<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + h / 2).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${(h / 2).toFixed(1)}" ${fillAttr} ${strokeAttr} opacity="${opacity}"/>`);
-      } else if (flag(style, "rhombus") || style.shape === "rhombus") {
-        parts.push(`<polygon points="${(x + w / 2).toFixed(1)},${y.toFixed(1)} ${(x + w).toFixed(1)},${(y + h / 2).toFixed(1)} ${(x + w / 2).toFixed(1)},${(y + h).toFixed(1)} ${x.toFixed(1)},${(y + h / 2).toFixed(1)}" ${fillAttr} ${strokeAttr} opacity="${opacity}"/>`);
-      } else {
-        const rounded = (flag(style, "rounded") || style.rounded === "1" || style.shape === "label" || style.shape === "note") ? Math.min(w, h) * 0.16 : 0;
-        parts.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" rx="${rounded.toFixed(1)}" ${fillAttr} ${strokeAttr} opacity="${opacity}"/>`);
-      }
-      if (style.shape === "cylinder" || style.shape === "cylinder3") {
-        const ry = Math.min(h * 0.16, 14);
-        parts.push(`<ellipse cx="${(x + w / 2).toFixed(1)}" cy="${(y + ry).toFixed(1)}" rx="${(w / 2).toFixed(1)}" ry="${ry.toFixed(1)}" ${fillAttr} ${strokeAttr}/>`);
-        parts.push(`<path d="M ${x.toFixed(1)} ${(y + ry).toFixed(1)} V ${(y + h - ry).toFixed(1)} A ${(w / 2).toFixed(1)} ${ry.toFixed(1)} 0 0 0 ${(x + w).toFixed(1)} ${(y + h - ry).toFixed(1)} V ${(y + ry).toFixed(1)}" ${fillAttr} ${strokeAttr}/>`);
-      }
-    }
-
-    const fontSize = Math.max(8, Number.parseFloat(style.fontSize) || 12);
-    const lines = renderLabelLines(vertex.value, Math.max(20, w - 12), fontSize);
-    if (lines.length) {
-      const lineHeight = fontSize * 1.25;
-      const align = style.align === "left" ? "start" : style.align === "right" ? "end" : "middle";
-      const tx = align === "start" ? x + 6 : align === "end" ? x + w - 6 : x + w / 2;
-      const vAlign = style.verticalAlign;
-      const totalHeight = lines.length * lineHeight;
-      let firstBaseline;
-      if (vAlign === "top") firstBaseline = y + 4 + fontSize;
-      else if (vAlign === "bottom") firstBaseline = y + h - 4 - totalHeight + fontSize;
-      else firstBaseline = y + h / 2 - totalHeight / 2 + fontSize * 0.82;
-      const tspans = lines
-        .map((line, i) => `<tspan x="${tx.toFixed(1)}" ${i === 0 ? `y="${firstBaseline.toFixed(1)}"` : `dy="${lineHeight}"`}>${escapeXml(line)}</tspan>`)
-        .join("");
-      parts.push(
-        `<text text-anchor="${align}" font-size="${fontSize}" font-family="Segoe UI, 'Microsoft YaHei', sans-serif" fill="${safeColor(style.fontColor, "#111827")}" opacity="${opacity}">${tspans}</text>`,
-      );
-    }
-    edgeGeometry.push({ x, y }, { x: x + w, y: y + h });
-  }
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of edgeGeometry) {
-    minX = Math.min(minX, p.x);
-    minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x);
-    maxY = Math.max(maxY, p.y);
-  }
-  for (const v of vertices.values()) {
-    minX = Math.min(minX, v.x);
-    minY = Math.min(minY, v.y);
-    maxX = Math.max(maxX, v.x + v.w);
-    maxY = Math.max(maxY, v.y + v.h);
-  }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    minY = 0;
-    maxX = 400;
-    maxY = 300;
-  }
-  const padding = 32;
-  const width = Math.ceil(maxX - minX + padding * 2);
-  const height = Math.ceil(maxY - minY + padding * 2);
-  const ox = padding - minX;
-  const oy = padding - minY;
-  const inner = parts.join("");
-  const wrapped = `<g transform="translate(${ox.toFixed(1)} ${oy.toFixed(1)})">${inner}</g>`;
-  return {
-    width,
-    height,
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${wrapped}</svg>`,
-    shapeCount: vertices.size,
-  };
-}
-
-export async function mountDrawioViewer(container, { text, bytes, fileType, initialSheetIndex = 0 }) {
+export async function mountDrawioViewer(
+  container,
+  { text, bytes, fileType, readOnly = false, initialSheetIndex = 0, onDirty, onSaveRequest } = {},
+) {
   container.innerHTML = `
     <div class="editor-root drawio-root">
       <header class="toolbar drawio-toolbar">
         <span class="badge badge-drawio">${String(fileType || "DRAWIO").replace(/^\.+/, "").toUpperCase()}</span>
         <span data-role="drawio-meta" class="meta-text">0 图形</span>
         <span data-role="save-pill" class="save-pill" data-state="saved">只读</span>
+        <span data-role="drawio-hint" class="meta-text drawio-hint"></span>
         <div class="divider"></div>
         <select data-role="drawio-sheet" class="select-ctrl" title="Sheet" data-i18n-skip hidden></select>
         <div class="toolbar-group">
           <button data-act="drawio-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="drawio-fit" class="btn btn-icon icon-btn" title="适应窗口">${ICONS.fit}</button>
           <button data-act="drawio-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
-          <span data-role="drawio-zoom" class="meta-text">100%</span>
+        </div>
+        <div class="divider drawio-edit-divider" hidden></div>
+        <div class="toolbar-group drawio-edit-group" data-role="drawio-edit-group" hidden>
+          <button data-act="drawio-undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)">${ICONS.undo}</button>
+          <button data-act="drawio-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
+          <button data-act="drawio-add-rect" class="btn btn-icon icon-btn" title="添加矩形">${ICONS.shapeRect}</button>
+          <button data-act="drawio-add-text" class="btn btn-icon icon-btn" title="添加文本">${ICONS.shapeText}</button>
+          <button data-act="drawio-connect" class="btn btn-icon icon-btn" title="连接图形">${ICONS.connect}</button>
+          <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形">${ICONS.duplicate}</button>
+          <button data-act="drawio-rename" class="btn btn-icon icon-btn" title="编辑文字">${ICONS.mdEdit}</button>
+          <button data-act="drawio-delete" class="btn btn-icon icon-btn" title="删除">${ICONS.trash}</button>
+          <button data-act="drawio-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
       </header>
       <div data-role="drawio-status" class="status-view drawio-status" data-state="loading">正在加载 Draw.io…</div>
-      <main data-role="drawio-viewport" class="drawio-viewport" hidden data-i18n-skip>
-        <div data-role="drawio-scaler" class="drawio-scaler">
-          <div data-role="drawio-canvas" class="drawio-canvas"></div>
-        </div>
-      </main>
+      <main data-role="drawio-host" class="drawio-host" hidden data-i18n-skip></main>
     </div>
   `;
 
   const rootEl = container.querySelector(".drawio-root");
   const metaEl = rootEl.querySelector('[data-role="drawio-meta"]');
-  const zoomEl = rootEl.querySelector('[data-role="drawio-zoom"]');
   const statusEl = rootEl.querySelector('[data-role="drawio-status"]');
-  const viewportEl = rootEl.querySelector('[data-role="drawio-viewport"]');
-  const scalerEl = rootEl.querySelector('[data-role="drawio-scaler"]');
-  const canvasEl = rootEl.querySelector('[data-role="drawio-canvas"]');
+  const hostEl = rootEl.querySelector('[data-role="drawio-host"]');
   const savePillEl = rootEl.querySelector(".save-pill");
+  const hintEl = rootEl.querySelector('[data-role="drawio-hint"]');
   const sheetSelectEl = rootEl.querySelector('[data-role="drawio-sheet"]');
+  const editGroupEl = rootEl.querySelector('[data-role="drawio-edit-group"]');
+  const editDividerEl = rootEl.querySelector(".drawio-edit-divider");
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let disposed = false;
+  let editable = false;
   let pages = [];
   let pageIndex = 0;
-  let zoom = 1;
-  let userZoomed = false;
-  let mapWidth = 400;
-  let mapHeight = 300;
-  let resizeObserver = null;
-  let fitFrame = 0;
+  let originalRootIsMxfile = true;
+  let originalRootAttrs = [];
+  let graph = null;
+  let model = null;
+  let undoManager = null;
+  let viewerSeq = 0;
+  let connectSourceId = null;
+  let keyListenerAttached = false;
+  let initialRaf = 0;
+
+  const offLanguage = onLanguageChange(() => {
+    if (disposed) return;
+    updateToolbar();
+  });
 
   function setSaveState(kind, label) {
     if (!savePillEl) return;
@@ -427,60 +140,402 @@ export async function mountDrawioViewer(container, { text, bytes, fileType, init
     savePillEl.textContent = label;
   }
 
-  function applyZoom() {
-    const scaledW = Math.max(1, Math.round(mapWidth * zoom));
-    const scaledH = Math.max(1, Math.round(mapHeight * zoom));
-    scalerEl.style.width = `${scaledW}px`;
-    scalerEl.style.height = `${scaledH}px`;
-    canvasEl.style.transform = `scale(${zoom})`;
-    const viewportW = viewportEl.clientWidth || 0;
-    const left = viewportW > scaledW ? Math.floor((viewportW - scaledW) / 2) : 0;
-    scalerEl.style.marginLeft = `${Math.max(12, left)}px`;
-    scalerEl.style.marginTop = "12px";
-    zoomEl.textContent = `${Math.round(zoom * 100)}%`;
+  function currentPage() {
+    return pages[pageIndex] || null;
   }
 
-  function fitToView() {
-    const viewportW = viewportEl.clientWidth;
-    const viewportH = viewportEl.clientHeight;
-    if (viewportW < 20 || viewportH < 20) return;
-    const availableW = Math.max(120, viewportW - 24);
-    const availableH = Math.max(120, viewportH - 24);
-    zoom = Math.max(0.15, Math.min(1.25, availableW / Math.max(1, mapWidth), availableH / Math.max(1, mapHeight)));
-    userZoomed = false;
-    applyZoom();
+  function encodeGraphModel() {
+    if (!graph || !window.mxCodec || !window.mxUtils) return "";
+    const codec = new window.mxCodec();
+    const node = codec.encode(graph.getModel());
+    const xml = window.mxUtils.getXml(node);
+    const page = currentPage();
+    if (!page?.modelAttrs || !Object.keys(page.modelAttrs).length) return xml;
+    try {
+      const parsed = window.mxUtils.parseXml(xml);
+      const modelEl = parsed.documentElement;
+      for (const [name, value] of Object.entries(page.modelAttrs)) {
+        if (!modelEl.hasAttribute(name)) modelEl.setAttribute(name, value);
+      }
+      return window.mxUtils.getXml(modelEl);
+    } catch {
+      return xml;
+    }
   }
 
-  function setZoom(next) {
-    zoom = Math.min(4, Math.max(0.1, next));
-    userZoomed = true;
-    applyZoom();
+  function serializeFile() {
+    const page = currentPage();
+    if (!page) return "";
+    if (!originalRootIsMxfile) return page.modelXml || "";
+    const doc = window.mxUtils.createXmlDocument();
+    const mxfile = doc.createElement("mxfile");
+    for (const attr of originalRootAttrs) mxfile.setAttribute(attr.name, attr.value);
+    for (const p of pages) {
+      const diagram = doc.createElement("diagram");
+      for (const [key, value] of Object.entries(p.diagramAttrs || {})) diagram.setAttribute(key, value);
+      if (p.modelXml) {
+        const parsed = window.mxUtils.parseXml(p.modelXml);
+        diagram.appendChild(doc.importNode(parsed.documentElement, true));
+      }
+      mxfile.appendChild(diagram);
+    }
+    return new XMLSerializer().serializeToString(mxfile);
   }
 
-  function renderPage() {
-    const page = pages[pageIndex];
+  function updateHint() {
+    if (!hintEl) return;
+    hintEl.textContent = connectSourceId
+      ? t("点击目标图形完成连线，点击空白取消", "Select target shape to connect; click empty to cancel")
+      : "";
+  }
+
+  function updateToolbar() {
+    const cell = graph?.getSelectionCell?.() || null;
+    const isVertex = Boolean(cell && model?.isVertex(cell));
+    const isCell = Boolean(cell && graph && model && !model.isLayer(cell) && cell !== model.getRoot());
+    if (metaEl) {
+      const count = countVertices(model);
+      metaEl.textContent = t(
+        `${count} 图形`,
+        `${count} ${count === 1 ? "shape" : "shapes"}`,
+      );
+    }
+    if (editable) {
+      qAct("drawio-undo").disabled = !undoManager?.canUndo?.();
+      qAct("drawio-redo").disabled = !undoManager?.canRedo?.();
+      qAct("drawio-connect").disabled = !isVertex && !connectSourceId;
+      qAct("drawio-connect").classList.toggle("active", Boolean(connectSourceId));
+      qAct("drawio-connect").title = connectSourceId
+        ? t("取消连接", "Cancel connect")
+        : t("连接图形", "Connect shapes");
+      qAct("drawio-duplicate").disabled = !isVertex;
+      qAct("drawio-rename").disabled = !isCell;
+      qAct("drawio-delete").disabled = !isCell;
+    }
+    updateHint();
+  }
+
+  function insertEdge(sourceId, targetCell) {
+    if (!graph || !model) return;
+    const source = model.getCell(sourceId);
+    if (!source || !targetCell || source === targetCell || !model.isVertex(targetCell)) {
+      connectSourceId = null;
+      updateToolbar();
+      return;
+    }
+    model.beginUpdate();
+    try {
+      const edge = graph.insertEdge(
+        graph.getDefaultParent(),
+        nextCellId(),
+        "",
+        source,
+        targetCell,
+        "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#4b5563;strokeWidth=1.5;",
+      );
+      graph.setSelectionCell(edge);
+    } finally {
+      model.endUpdate();
+    }
+    connectSourceId = null;
+    updateToolbar();
+  }
+
+  function setupEditing() {
+    if (!graph || !model) return;
+    graph.setEnabled(editable);
+    if (!editable) {
+      updateToolbar();
+      return;
+    }
+    graph.setCellsEditable(true);
+    graph.setCellsMovable(true);
+    graph.setCellsResizable(true);
+    graph.setCellsSelectable(true);
+    graph.setConnectable(true);
+    graph.setTooltips(false);
+    graph.autoExtend = false;
+    graph.allowDanglingEdges = false;
+
+    undoManager = new window.mxUndoManager();
+    const historyListener = (sender, evt) => {
+      const edit = evt.getProperty("edit");
+      if (edit) undoManager.undoableEditHappened(edit);
+    };
+    model.addListener(window.mxEvent.UNDO, historyListener);
+    model.addListener(window.mxEvent.CHANGE, historyListener);
+    model.addListener(window.mxEvent.CHANGE, () => {
+      if (disposed) return;
+      updateToolbar();
+      onDirty?.();
+    });
+    graph.getSelectionModel().addListener(window.mxEvent.CHANGE, () => {
+      if (!disposed) updateToolbar();
+    });
+    graph.addListener(window.mxEvent.CLICK, (sender, evt) => {
+      if (!connectSourceId) return;
+      const cell = evt.getProperty("cell");
+      insertEdge(connectSourceId, cell);
+    });
+    updateToolbar();
+  }
+
+  function createViewerForPage() {
+    const page = currentPage();
     if (!page) return;
-    const model = buildPage(page.model);
-    const rendered = buildSvg(model);
-    mapWidth = rendered.width;
-    mapHeight = rendered.height;
-    canvasEl.style.width = `${mapWidth}px`;
-    canvasEl.style.height = `${mapHeight}px`;
-    canvasEl.innerHTML = rendered.svg;
-    metaEl.textContent = t(
-      `${rendered.shapeCount} 图形`,
-      `${rendered.shapeCount} ${rendered.shapeCount === 1 ? "shape" : "shapes"}`,
+    if (!window.GraphViewer || !window.mxEvent || !window.mxCodec || !window.mxUtils) {
+      throw new Error(t("Draw.io 查看器脚本未加载。", "Draw.io viewer script is not loaded."));
+    }
+    const seq = ++viewerSeq;
+    hostEl.textContent = "";
+    const target = document.createElement("div");
+    target.className = "drawio-graph";
+    target.setAttribute("data-i18n-skip", "");
+    target.setAttribute(
+      "data-mxgraph",
+      JSON.stringify({
+        xml: page.modelXml,
+        border: 16,
+        "auto-fit": true,
+        resize: true,
+        center: false,
+        nav: false,
+        lightbox: false,
+        toolbar: "",
+        "dark-mode": "light",
+        editable: false,
+      }),
     );
-    applyZoom();
+    hostEl.appendChild(target);
+    window.GraphViewer.createViewerForElement(target, (nextViewer) => {
+      if (disposed || seq !== viewerSeq) return;
+      graph = nextViewer.graph;
+      model = graph.getModel();
+      connectSourceId = null;
+      undoManager = null;
+      setupEditing();
+    });
   }
 
-  qAct("drawio-zoom-out").addEventListener("click", () => setZoom(zoom / 1.2));
-  qAct("drawio-zoom-in").addEventListener("click", () => setZoom(zoom * 1.2));
-  qAct("drawio-fit").addEventListener("click", () => fitToView());
+  function scheduleInitialViewer() {
+    const seq = viewerSeq;
+    const tryAttach = () => {
+      if (disposed || seq !== viewerSeq) return;
+      if (!hostEl.isConnected || hostEl.offsetWidth < 10 || hostEl.offsetHeight < 10) {
+        initialRaf = requestAnimationFrame(tryAttach);
+        return;
+      }
+      initialRaf = 0;
+      createViewerForPage();
+    };
+    initialRaf = requestAnimationFrame(tryAttach);
+  }
+
+  function styleFor(kind) {
+    return kind === "text"
+      ? "text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;rounded=0;"
+      : "rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;arcSize=12;";
+  }
+
+  function addVertex(kind) {
+    if (!editable || !graph || !model) return;
+    const selected = graph.getSelectionCell();
+    const selectedGeo =
+      selected && model.isVertex(selected) ? graph.getCellGeometry(selected) : null;
+    let x = 80;
+    let y = 80;
+    if (selectedGeo) {
+      x = Math.round(selectedGeo.x + selectedGeo.width + 32);
+      y = Math.round(selectedGeo.y);
+    } else {
+      const cont = graph.container;
+      const scale = graph.view.scale || 1;
+      const translate = graph.view.translate;
+      if (cont && Number.isFinite(cont.clientWidth) && cont.clientWidth > 0) {
+        x = Math.round((cont.scrollLeft + cont.clientWidth / 2) / scale - translate.x - 70);
+        y = Math.round((cont.scrollTop + cont.clientHeight / 2) / scale - translate.y - 35);
+      }
+    }
+    const isText = kind === "text";
+    const value = isText ? t("文本", "Text") : t("新形状", "New shape");
+    let added = null;
+    model.beginUpdate();
+    try {
+      added = graph.insertVertex(
+        graph.getDefaultParent(),
+        nextCellId(),
+        value,
+        x,
+        y,
+        isText ? 110 : 140,
+        isText ? 40 : 70,
+        styleFor(kind),
+      );
+      graph.setSelectionCell(added);
+    } finally {
+      model.endUpdate();
+    }
+    updateToolbar();
+    return added;
+  }
+
+  function duplicateSelected() {
+    if (!editable || !graph || !model) return;
+    const cell = graph.getSelectionCell();
+    if (!cell || !model.isVertex(cell)) return;
+    const parent = model.getParent(cell);
+    const clone = graph.cloneCell(cell);
+    clone.id = nextCellId();
+    const geo = graph.getCellGeometry(clone);
+    model.beginUpdate();
+    try {
+      if (geo) {
+        geo.x = (Number(geo.x) || 0) + 24;
+        geo.y = (Number(geo.y) || 0) + 24;
+        model.setGeometry(clone, geo);
+      }
+      model.add(parent, clone);
+      graph.setSelectionCell(clone);
+    } finally {
+      model.endUpdate();
+    }
+    updateToolbar();
+  }
+
+  function deleteSelected() {
+    if (!editable || !graph || !model) return;
+    const cells = (graph.getSelectionCells() || []).filter(
+      (cell) => cell && !model.isLayer(cell) && cell !== model.getRoot(),
+    );
+    if (!cells.length) return;
+    graph.removeCells(cells);
+    updateToolbar();
+  }
+
+  function renameSelected() {
+    if (!editable || !graph || !model) return;
+    const cell = graph.getSelectionCell();
+    if (!cell || model.isLayer(cell) || cell === model.getRoot()) return;
+    graph.startEditingAtCell(cell);
+  }
+
+  function connectSelected() {
+    if (!editable || !graph || !model) return;
+    const cell = graph.getSelectionCell();
+    if (!cell || !model.isVertex(cell)) return;
+    connectSourceId = connectSourceId === cell.id ? null : cell.id;
+    updateToolbar();
+  }
+
+  function undo() {
+    if (!undoManager) return;
+    undoManager.undo();
+    graph?.refresh?.();
+    updateToolbar();
+    onDirty?.();
+  }
+
+  function redo() {
+    if (!undoManager) return;
+    undoManager.redo();
+    graph?.refresh?.();
+    updateToolbar();
+    onDirty?.();
+  }
+
+  function zoomIn() {
+    graph?.zoomIn?.();
+  }
+
+  function zoomOut() {
+    graph?.zoomOut?.();
+  }
+
+  function fitView() {
+    if (!graph) return;
+    if (graph.initialViewState) {
+      graph.view.scaleAndTranslate(
+        graph.initialViewState.scale,
+        graph.initialViewState.translate.x,
+        graph.initialViewState.translate.y,
+      );
+    } else {
+      graph.fit?.();
+    }
+  }
+
+  function commitPendingEdits() {
+    if (graph && editable) {
+      graph.stopEditing?.(false);
+    }
+  }
+
+  function exportText() {
+    if (graph && editable) {
+      graph.stopEditing?.(false);
+      if (currentPage()) currentPage().modelXml = encodeGraphModel();
+    }
+    return serializeFile();
+  }
+
+  function onKeyDown(event) {
+    if (!editable || disposed) return;
+    const target = event.target;
+    const typing =
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      Boolean(target?.isContentEditable);
+    const mod = event.ctrlKey || event.metaKey;
+    const key = String(event.key || "").toLowerCase();
+    if (mod && key === "s") {
+      // Orca's save shortcut emits editor.flush, which commits and syncs.
+      return;
+    } else if (mod && key === "z" && !typing) {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (mod && key === "y" && !typing) {
+      event.preventDefault();
+      redo();
+    } else if ((key === "delete" || key === "backspace") && !typing) {
+      event.preventDefault();
+      deleteSelected();
+    } else if (key === "f2" && !typing) {
+      event.preventDefault();
+      renameSelected();
+    } else if (key === "escape" && connectSourceId) {
+      connectSourceId = null;
+      updateToolbar();
+    }
+  }
+
+  qAct("drawio-zoom-out").addEventListener("click", zoomOut);
+  qAct("drawio-zoom-in").addEventListener("click", zoomIn);
+  qAct("drawio-fit").addEventListener("click", fitView);
+  qAct("drawio-undo").addEventListener("click", undo);
+  qAct("drawio-redo").addEventListener("click", redo);
+  qAct("drawio-add-rect").addEventListener("click", () => addVertex("rect"));
+  qAct("drawio-add-text").addEventListener("click", () => addVertex("text"));
+  qAct("drawio-connect").addEventListener("click", connectSelected);
+  qAct("drawio-duplicate").addEventListener("click", duplicateSelected);
+  qAct("drawio-rename").addEventListener("click", renameSelected);
+  qAct("drawio-delete").addEventListener("click", deleteSelected);
+  qAct("drawio-save").addEventListener("click", () => {
+    commitPendingEdits();
+    onSaveRequest?.();
+  });
   sheetSelectEl.addEventListener("change", () => {
-    pageIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), pages.length - 1);
-    renderPage();
-    fitToView();
+    const nextIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), pages.length - 1);
+    if (nextIndex === pageIndex) return;
+    if (graph && editable && currentPage()) currentPage().modelXml = encodeGraphModel();
+    pageIndex = nextIndex;
+    connectSourceId = null;
+    undoManager = null;
+    graph = null;
+    model = null;
+    createViewerForPage();
+    updateToolbar();
   });
 
   let editor;
@@ -491,23 +546,62 @@ export async function mountDrawioViewer(container, { text, bytes, fileType, init
         : new TextDecoder("utf-8").decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
     const doc = parseXmlDocument(xmlText);
     const root = doc.documentElement;
-    const diagrams = localTag(root) === "mxfile" ? childEls(root, "diagram") : [];
-    if (diagrams.length) {
+    const rootTag = localTag(root);
+    originalRootIsMxfile = rootTag === "mxfile";
+    if (originalRootIsMxfile) {
+      originalRootAttrs = Array.from(root.attributes || [])
+        .filter((a) => a.name !== "compressed")
+        .map((a) => ({ name: a.name, value: a.value }));
+      const diagrams = childEls(root, "diagram");
       for (let index = 0; index < diagrams.length; index++) {
-        const model = await extractModelElement(diagrams[index]);
-        if (model) pages.push({ title: diagrams[index].getAttribute("name") || `Page ${index + 1}`, model });
+        const diagramEl = diagrams[index];
+        const modelEl = await extractModelElement(diagramEl);
+        if (!modelEl) continue;
+        const diagramAttrs = {};
+        for (const attr of Array.from(diagramEl.attributes || [])) diagramAttrs[attr.name] = attr.value;
+        const modelAttrs = {};
+        for (const attr of Array.from(modelEl.attributes || [])) modelAttrs[attr.name] = attr.value;
+        pages.push({
+          title: diagramEl.getAttribute("name") || `Page ${index + 1}`,
+          modelXml: serializeXml(modelEl),
+          diagramAttrs,
+          modelAttrs,
+        });
       }
-    } else if (localTag(root) === "mxGraphModel") {
-      pages.push({ title: "Page 1", model: root });
+    } else if (rootTag === "mxGraphModel") {
+      const modelAttrs = {};
+      for (const attr of Array.from(root.attributes || [])) modelAttrs[attr.name] = attr.value;
+      pages.push({ title: "Page 1", modelXml: serializeXml(root), diagramAttrs: {}, modelAttrs });
     } else {
-      const model = await extractModelElement(root);
-      if (model) pages.push({ title: "Page 1", model });
+      const modelEl = await extractModelElement(root);
+      if (modelEl) {
+        const modelAttrs = {};
+        for (const attr of Array.from(modelEl.attributes || [])) modelAttrs[attr.name] = attr.value;
+        pages.push({ title: "Page 1", modelXml: serializeXml(modelEl), diagramAttrs: {}, modelAttrs });
+      }
     }
     if (!pages.length) throw new Error(t("未找到图形内容", "No diagram content found"));
     if (disposed) {
-      return { kind: "drawio", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
+      return {
+        kind: "drawio",
+        getState: () => ({}),
+        setSaveState,
+        commitPendingEdits() {},
+        exportText: () => "",
+        dispose() {},
+      };
     }
+    editable = !readOnly;
     pageIndex = Math.min(Math.max(0, initialSheetIndex || 0), pages.length - 1);
+    if (editable) {
+      editGroupEl.hidden = false;
+      editGroupEl.style.display = "";
+      editDividerEl.hidden = false;
+      editDividerEl.style.display = "";
+      savePillEl.textContent = t("已保存", "Saved");
+    } else {
+      savePillEl.textContent = t("只读", "Read-only");
+    }
     if (pages.length > 1) {
       sheetSelectEl.hidden = false;
       for (let index = 0; index < pages.length; index++) {
@@ -519,31 +613,27 @@ export async function mountDrawioViewer(container, { text, bytes, fileType, init
       sheetSelectEl.value = String(pageIndex);
     }
     statusEl.hidden = true;
-    viewportEl.hidden = false;
-    renderPage();
-    fitToView();
-    if (typeof ResizeObserver === "function") {
-      resizeObserver = new ResizeObserver(() => {
-        if (fitFrame) cancelAnimationFrame(fitFrame);
-        fitFrame = requestAnimationFrame(() => {
-          fitFrame = 0;
-          if (!disposed && pages.length && !userZoomed) fitToView();
-        });
-      });
-      resizeObserver.observe(viewportEl);
+    hostEl.hidden = false;
+    scheduleInitialViewer();
+    if (editable && typeof window !== "undefined") {
+      window.addEventListener("keydown", onKeyDown);
+      keyListenerAttached = true;
     }
-    requestAnimationFrame(() => {
-      if (!disposed && !userZoomed) fitToView();
-    });
     editor = {
       kind: "drawio",
       getState: () => ({ sheetIndex: pageIndex }),
       setSaveState,
-      commitPendingEdits: () => {},
+      commitPendingEdits,
+      exportText,
       dispose: () => {
         disposed = true;
-        cancelAnimationFrame(fitFrame);
-        resizeObserver?.disconnect();
+        offLanguage();
+        cancelAnimationFrame(initialRaf);
+        if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
+        viewerSeq++;
+        graph = null;
+        model = null;
+        undoManager = null;
         rootEl.remove();
       },
     };
@@ -555,9 +645,11 @@ export async function mountDrawioViewer(container, { text, bytes, fileType, init
       kind: "drawio",
       getState: () => ({}),
       setSaveState,
-      commitPendingEdits: () => {},
+      commitPendingEdits() {},
+      exportText: () => "",
       dispose: () => {
         disposed = true;
+        offLanguage();
         rootEl.remove();
       },
     };

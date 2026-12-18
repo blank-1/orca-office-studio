@@ -1263,19 +1263,79 @@ textarea {
 
 .xm-node {
   position: absolute;
-  max-width: 240px;
-  padding: 6px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  padding: 7px 12px;
   border: 1.5px solid var(--border);
   border-radius: 8px;
   background: var(--card);
   color: var(--fg);
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: normal;
   cursor: pointer;
   user-select: none;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.xm-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.xm-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.78;
+  cursor: pointer;
+}
+
+.xm-toggle:hover {
+  opacity: 1;
+}
+
+.xm-node.xm-selected {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+.xm-inline-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 80px;
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  padding: 1px 5px;
+  font: inherit;
+  line-height: inherit;
+  outline: none;
+}
+
+.xm-edit-group[hidden],
+.xm-edit-divider[hidden] {
+  display: none !important;
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .xm-node.xm-depth-0 {
@@ -1284,10 +1344,8 @@ textarea {
   font-weight: 700;
 }
 
-.xm-node.xm-collapsed::after {
-  content: " +";
-  font-weight: 700;
-  opacity: 0.85;
+.xm-node.xm-collapsed .xm-toggle {
+  opacity: 1;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1325,4 +1383,43 @@ textarea {
 .exc-canvas svg,
 .drawio-canvas svg {
   display: block;
+}
+
+.drawio-root {
+  position: relative;
+}
+
+.drawio-host {
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.drawio-graph {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: #ffffff;
+}
+
+.drawio-edit-group[hidden],
+.drawio-edit-divider[hidden] {
+  display: none !important;
+}
+
+.drawio-hint {
+  color: var(--primary);
+  font-size: 12px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-fg);
 }

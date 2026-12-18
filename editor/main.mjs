@@ -229,10 +229,7 @@ async function handleDocument(doc) {
       bytes: !isTextKind ? content.bytes : undefined,
       text: isTextKind ? content.text : undefined,
       fileType: doc.fileType,
-      readOnly:
-        kind === "pdf" || kind === "xmind" || kind === "drawio" || kind === "excalidraw"
-          ? true
-          : hostState.readOnly,
+      readOnly: kind === "pdf" || kind === "excalidraw" ? true : hostState.readOnly,
       initialSlideIndex: prevState.slideIndex || 0,
       initialSheetIndex: prevState.sheetIndex || 0,
       initialPageIndex: prevState.pageIndex || 0,

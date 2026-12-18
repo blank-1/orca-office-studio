@@ -13,7 +13,18 @@
     </div>
     <script>
       window.__OFFICE_FORMAT__ = "drawio";
+      window.STENCIL_PATH = "./vendor/drawio/stencils";
+      window.STYLE_PATH = "./vendor/drawio/styles";
+      window.SHAPES_PATH = "./vendor/drawio/shapes";
+      window.GRAPH_IMAGE_PATH = "./vendor/drawio/img";
+      window.DRAW_MATH_URL = "./vendor/drawio/math4/es5";
+      window.PROXY_URL = "./vendor/drawio/proxy";
+      window.onDrawioViewerLoad = function () {
+        window.__drawioViewerScriptReady = true;
+      };
     </script>
+    <script src="./vendor/drawio/viewer-static.min.js"></script>
+    <script src="./vendor/drawio/stencils.min.js"></script>
     <script type="module" src="./main.mjs"></script>
   </body>
 </html>
