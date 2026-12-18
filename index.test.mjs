@@ -639,6 +639,17 @@ test("Markdown renderer escapes HTML, blocks javascript URLs and renders common 
   assert.ok(html.includes('href="https://example.com"'));
 });
 
+test("Markdown renders GFM tables with alignment and escaped cells", () => {
+  const html = renderMarkdown(
+    ["| 名称 | 数量 |", "| :--- | ---: |", "| **A** | <b>3</b> |"].join("\n"),
+  );
+  assert.ok(html.includes('<table><thead><tr>'));
+  assert.ok(html.includes('<th class="md-align-left">名称</th>'));
+  assert.ok(html.includes('<th class="md-align-right">数量</th>'));
+  assert.ok(html.includes('<td class="md-align-left"><strong>A</strong></td>'));
+  assert.ok(html.includes('<td class="md-align-right">&lt;b&gt;3&lt;/b&gt;</td>'));
+});
+
 test("XMind parser reads content.json sheets and attached children", async () => {
   const zip = new JSZip();
   zip.file(

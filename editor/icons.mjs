@@ -114,7 +114,11 @@ export const ICONS = {
   rotate: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 1.8v3h-3"/>'),
   expandAll: svg('<path d="M8 2v4M6 4l2-2 2 2M8 14v-4M6 12l2 2 2-2M2.5 8h11"/>'),
   collapseAll: svg('<path d="M8 6V2M6 3.5 8 6l2-2.5M8 10v4M6 12.5 8 10l2 2.5M2.5 8h11"/>'),
+  mdTable: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M2.5 9.5h11M6 3v10M10 3v10"/>'),
   shapeRect: svg('<rect x="2.5" y="4" width="11" height="8" rx="1.5"/>'),
   shapeText: svg('<path d="M3 4h10M8 4v9M5.5 13h5"/>'),
   connect: svg('<rect x="2" y="5" width="4" height="6" rx="1"/><rect x="10" y="5" width="4" height="6" rx="1"/><path d="M6 8h4M8.5 6.5 10 8l-1.5 1.5"/>'),
+  note: svg('<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M9.5 2.5V5.5H12.5M6 8h4M6 10.5h4"/>'),
+  arrowUp: svg('<path d="M8 13V3M4.5 6.5 8 3l3.5 3.5"/>'),
+  arrowDown: svg('<path d="M8 3v10M4.5 9.5 8 13l3.5-3.5"/>'),
 };

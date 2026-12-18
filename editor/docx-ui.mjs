@@ -477,7 +477,10 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const onKeyDown = (e) => {
     const mod = e.ctrlKey || e.metaKey;
     const inInput = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); closeActiveEditor(true); onSaveRequest(); return; }
+    if (mod && e.key.toLowerCase() === "s") {
+      // Orca native save emits editor.flush, which commits and syncs.
+      return;
+    }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchBarEl.hidden = false; searchInputEl.focus(); return; }
     if (inInput) return;
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }

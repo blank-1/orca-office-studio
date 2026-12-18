@@ -188,6 +188,44 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   });
   scrollerEl.addEventListener("scroll", onScroll, { passive: true });
 
+  function onKeyDown(event) {
+    if (disposed) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      Boolean(target?.isContentEditable)
+    ) {
+      return;
+    }
+    const mod = event.ctrlKey || event.metaKey;
+    const key = String(event.key || "").toLowerCase();
+    if (key === "pagedown") {
+      event.preventDefault();
+      goToPage(currentPage + 1);
+    } else if (key === "pageup") {
+      event.preventDefault();
+      goToPage(currentPage - 1);
+    } else if (mod && key === "home") {
+      event.preventDefault();
+      goToPage(1);
+    } else if (mod && key === "end") {
+      event.preventDefault();
+      goToPage(slots.length);
+    } else if (mod && (key === "=" || key === "+")) {
+      event.preventDefault();
+      setZoom(zoom * 1.25);
+    } else if (mod && key === "-") {
+      event.preventDefault();
+      setZoom(zoom / 1.25);
+    } else if (mod && key === "0") {
+      event.preventDefault();
+      setZoom(1);
+    }
+  }
+  window.addEventListener("keydown", onKeyDown);
+
   let editor;
   try {
     pdf = await pdfjs.getDocument({
@@ -253,6 +291,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       dispose: () => {
         disposed = true;
         generation++;
+        window.removeEventListener("keydown", onKeyDown);
         try {
           io?.disconnect();
         } catch {}
@@ -275,6 +314,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       commitPendingEdits: () => {},
       dispose: () => {
         disposed = true;
+        window.removeEventListener("keydown", onKeyDown);
         try {
           pdf?.destroy();
         } catch {}

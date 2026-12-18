@@ -47,6 +47,15 @@ function inlineMarkdown(raw) {
   return s;
 }
 
+function splitTableRow(line) {
+  let value = String(line ?? "").trim();
+  if (value.startsWith("|")) value = value.slice(1);
+  if (value.endsWith("|")) value = value.slice(0, -1);
+  return value.split("|").map((cell) => cell.trim());
+}
+
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
 /** Convert Markdown text to safe HTML. Exported for tests. */
 export function renderMarkdown(source) {
   const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
@@ -74,7 +83,8 @@ export function renderMarkdown(source) {
     listType = type;
   };
 
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const line = lines[lineIndex];
     const fence = line.match(/^\s*```(.*)$/);
     if (fence) {
       if (inCode) {
@@ -96,6 +106,53 @@ export function renderMarkdown(source) {
     if (!line.trim()) {
       closeParagraph();
       closeList();
+      continue;
+    }
+    if (
+      line.includes("|") &&
+      lineIndex + 1 < lines.length &&
+      TABLE_SEPARATOR.test(lines[lineIndex + 1])
+    ) {
+      closeParagraph();
+      closeList();
+      const header = splitTableRow(line);
+      const spec = splitTableRow(lines[lineIndex + 1]);
+      const aligns = header.map((_, index) => {
+        const cell = spec[index] || "";
+        const left = cell.startsWith(":");
+        const right = cell.endsWith(":");
+        if (left && right) return "center";
+        if (right) return "right";
+        if (left) return "left";
+        return "";
+      });
+      const alignAttr = (index) => (aligns[index] ? ` class="md-align-${aligns[index]}"` : "");
+      const rows = [];
+      let rowIndex = lineIndex + 2;
+      while (
+        rowIndex < lines.length &&
+        lines[rowIndex].trim() &&
+        lines[rowIndex].includes("|") &&
+        !/^\s*```/.test(lines[rowIndex])
+      ) {
+        rows.push(splitTableRow(lines[rowIndex]));
+        rowIndex++;
+      }
+      const headHtml = header
+        .map((cell, index) => `<th${alignAttr(index)}>${inlineMarkdown(cell)}</th>`)
+        .join("");
+      const bodyHtml = rows
+        .map(
+          (row) =>
+            `<tr>${header
+              .map((_, index) => `<td${alignAttr(index)}>${inlineMarkdown(row[index] ?? "")}</td>`)
+              .join("")}</tr>`,
+        )
+        .join("");
+      out.push(
+        `<div class="md-table-wrap"><table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>`,
+      );
+      lineIndex = rowIndex - 1;
       continue;
     }
     const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
@@ -174,6 +231,7 @@ export async function mountMarkdownEditor(
           <button data-md="ul" class="btn btn-icon icon-btn" title="无序列表">${ICONS.bulletList}</button>
           <button data-md="ol" class="btn btn-icon icon-btn" title="有序列表">${ICONS.numberList}</button>
           <button data-md="task" class="btn btn-icon icon-btn" title="任务列表">${ICONS.mdTask}</button>
+          <button data-md="table" class="btn btn-icon icon-btn" title="表格">${ICONS.mdTable}</button>
           <button data-md="link" class="btn btn-icon icon-btn" title="链接">${ICONS.mdLink}</button>
         </div>
         <span class="spacer"></span>
@@ -315,6 +373,21 @@ export async function mountMarkdownEditor(
       case "task":
         prefixLines("- [ ] ");
         break;
+      case "table": {
+        const start = textareaEl.selectionStart ?? 0;
+        const end = textareaEl.selectionEnd ?? start;
+        const value = textareaEl.value;
+        const table = t(
+          "| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |",
+          "| Column 1 | Column 2 |\n| --- | --- |\n| Cell | Cell |",
+        );
+        const prefix = start > 0 && value[start - 1] !== "\n" ? "\n" : "";
+        const suffix = end < value.length && value[end] !== "\n" ? "\n" : "";
+        textareaEl.setRangeText(prefix + table + suffix, start, end, "end");
+        textareaEl.focus();
+        handleInput();
+        break;
+      }
       case "link": {
         const start = textareaEl.selectionStart ?? 0;
         const end = textareaEl.selectionEnd ?? start;

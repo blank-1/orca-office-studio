@@ -96,6 +96,19 @@ export async function mountDrawioViewer(
           <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形">${ICONS.duplicate}</button>
           <button data-act="drawio-rename" class="btn btn-icon icon-btn" title="编辑文字">${ICONS.mdEdit}</button>
           <button data-act="drawio-delete" class="btn btn-icon icon-btn" title="删除">${ICONS.trash}</button>
+          <label class="toolbar-color" title="填充颜色"><input type="color" data-role="drawio-fill" value="#dae8fc" /></label>
+          <label class="toolbar-color" title="文字颜色"><input type="color" data-role="drawio-font" value="#111827" /></label>
+          <button data-act="drawio-align-left" class="btn btn-icon icon-btn" title="左对齐">${ICONS.alignLeft}</button>
+          <button data-act="drawio-align-center" class="btn btn-icon icon-btn" title="水平居中">${ICONS.alignCenter}</button>
+          <button data-act="drawio-align-right" class="btn btn-icon icon-btn" title="右对齐">${ICONS.alignRight}</button>
+          <button data-act="drawio-align-top" class="btn btn-icon icon-btn" title="顶对齐">${ICONS.valignTop}</button>
+          <button data-act="drawio-align-middle" class="btn btn-icon icon-btn" title="垂直居中">${ICONS.valignMiddle}</button>
+          <button data-act="drawio-align-bottom" class="btn btn-icon icon-btn" title="底对齐">${ICONS.valignBottom}</button>
+          <button data-act="drawio-dist-h" class="btn btn-icon icon-btn" title="水平分布">${ICONS.distH}</button>
+          <button data-act="drawio-dist-v" class="btn btn-icon icon-btn" title="垂直分布">${ICONS.distV}</button>
+          <button data-act="drawio-add-page" class="btn btn-icon icon-btn" title="新增页面">${ICONS.plus}</button>
+          <button data-act="drawio-rename-page" class="btn btn-icon icon-btn" title="重命名页面">${ICONS.mdEdit}</button>
+          <button data-act="drawio-delete-page" class="btn btn-icon icon-btn" title="删除页面">${ICONS.trash}</button>
           <button data-act="drawio-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
       </header>
@@ -113,6 +126,8 @@ export async function mountDrawioViewer(
   const sheetSelectEl = rootEl.querySelector('[data-role="drawio-sheet"]');
   const editGroupEl = rootEl.querySelector('[data-role="drawio-edit-group"]');
   const editDividerEl = rootEl.querySelector(".drawio-edit-divider");
+  const fillInputEl = rootEl.querySelector('[data-role="drawio-fill"]');
+  const fontInputEl = rootEl.querySelector('[data-role="drawio-font"]');
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let disposed = false;
@@ -128,6 +143,7 @@ export async function mountDrawioViewer(
   let connectSourceId = null;
   let keyListenerAttached = false;
   let initialRaf = 0;
+  let activeModal = null;
 
   const offLanguage = onLanguageChange(() => {
     if (disposed) return;
@@ -142,6 +158,159 @@ export async function mountDrawioViewer(
 
   function currentPage() {
     return pages[pageIndex] || null;
+  }
+
+  function saveCurrentModel() {
+    if (graph && editable && currentPage()) currentPage().modelXml = encodeGraphModel();
+  }
+
+  function refreshPageSelect() {
+    if (pages.length > 1) {
+      sheetSelectEl.hidden = false;
+      sheetSelectEl.textContent = "";
+      for (let index = 0; index < pages.length; index++) {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = pages[index].title;
+        sheetSelectEl.appendChild(option);
+      }
+      sheetSelectEl.value = String(Math.min(pageIndex, pages.length - 1));
+    } else {
+      sheetSelectEl.hidden = true;
+      sheetSelectEl.textContent = "";
+    }
+  }
+
+  function closeEditorModal() {
+    activeModal?.close?.();
+    activeModal = null;
+  }
+
+  function openEditorModal({ title, value, onConfirm }) {
+    closeEditorModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "editor-modal-backdrop";
+    backdrop.setAttribute("data-i18n-skip", "");
+    const box = document.createElement("div");
+    box.className = "editor-modal";
+    const titleEl = document.createElement("div");
+    titleEl.className = "editor-modal-title";
+    titleEl.textContent = title;
+    const field = document.createElement("input");
+    field.type = "text";
+    field.className = "editor-modal-field";
+    field.setAttribute("data-i18n-skip", "");
+    field.value = value || "";
+    const actions = document.createElement("div");
+    actions.className = "editor-modal-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "editor-modal-btn";
+    cancelBtn.textContent = t("取消", "Cancel");
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "editor-modal-btn primary";
+    okBtn.textContent = t("确定", "OK");
+    actions.append(cancelBtn, okBtn);
+    box.append(titleEl, field, actions);
+    backdrop.appendChild(box);
+    const close = () => {
+      backdrop.remove();
+      if (activeModal?.backdrop === backdrop) activeModal = null;
+    };
+    const confirm = () => {
+      const next = field.value;
+      close();
+      if (!disposed) onConfirm?.(next);
+    };
+    cancelBtn.addEventListener("click", close);
+    okBtn.addEventListener("click", confirm);
+    backdrop.addEventListener("pointerdown", (event) => {
+      if (event.target === backdrop) close();
+    });
+    field.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        confirm();
+      }
+    });
+    rootEl.appendChild(backdrop);
+    activeModal = { backdrop, close };
+    field.focus();
+    field.select();
+  }
+
+  function openConfirmModal({ title, message, onConfirm }) {
+    closeEditorModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "editor-modal-backdrop";
+    backdrop.setAttribute("data-i18n-skip", "");
+    const box = document.createElement("div");
+    box.className = "editor-modal";
+    const titleEl = document.createElement("div");
+    titleEl.className = "editor-modal-title";
+    titleEl.textContent = title;
+    const messageEl = document.createElement("div");
+    messageEl.className = "editor-modal-message";
+    messageEl.textContent = message || "";
+    const actions = document.createElement("div");
+    actions.className = "editor-modal-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "editor-modal-btn";
+    cancelBtn.textContent = t("取消", "Cancel");
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "editor-modal-btn primary";
+    okBtn.textContent = t("删除", "Delete");
+    actions.append(cancelBtn, okBtn);
+    box.append(titleEl, messageEl, actions);
+    backdrop.appendChild(box);
+    const close = () => {
+      backdrop.remove();
+      if (activeModal?.backdrop === backdrop) activeModal = null;
+    };
+    cancelBtn.addEventListener("click", close);
+    okBtn.addEventListener("click", () => {
+      close();
+      if (!disposed) onConfirm?.();
+    });
+    backdrop.addEventListener("pointerdown", (event) => {
+      if (event.target === backdrop) close();
+    });
+    backdrop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
+    rootEl.appendChild(backdrop);
+    activeModal = { backdrop, close };
+    okBtn.focus();
+  }
+
+  function parseStyleColor(cell, key) {
+    const match = new RegExp(`(?:^|;)${key}=([^;]+)`).exec(String(cell?.style || ""));
+    const raw = match?.[1]?.trim() || "";
+    if (/^#[0-9a-fA-F]{6}$/.test(raw)) return raw;
+    if (/^#[0-9a-fA-F]{3}$/.test(raw)) {
+      return `#${raw[1]}${raw[1]}${raw[2]}${raw[2]}${raw[3]}${raw[3]}`;
+    }
+    return "";
+  }
+
+  function syncColorInputs(cell) {
+    if (fillInputEl) {
+      fillInputEl.disabled = !cell;
+      const fill = parseStyleColor(cell, "fillColor");
+      if (fill) fillInputEl.value = fill;
+    }
+    if (fontInputEl) {
+      fontInputEl.disabled = !cell;
+      const font = parseStyleColor(cell, "fontColor");
+      if (font) fontInputEl.value = font;
+    }
   }
 
   function encodeGraphModel() {
@@ -191,6 +360,8 @@ export async function mountDrawioViewer(
 
   function updateToolbar() {
     const cell = graph?.getSelectionCell?.() || null;
+    const selection = graph?.getSelectionCells?.() || [];
+    const selectedVertices = (selection || []).filter((item) => item && model?.isVertex(item));
     const isVertex = Boolean(cell && model?.isVertex(cell));
     const isCell = Boolean(cell && graph && model && !model.isLayer(cell) && cell !== model.getRoot());
     if (metaEl) {
@@ -211,8 +382,122 @@ export async function mountDrawioViewer(
       qAct("drawio-duplicate").disabled = !isVertex;
       qAct("drawio-rename").disabled = !isCell;
       qAct("drawio-delete").disabled = !isCell;
+      const alignDisabled = selectedVertices.length < 2;
+      for (const name of [
+        "drawio-align-left",
+        "drawio-align-center",
+        "drawio-align-right",
+        "drawio-align-top",
+        "drawio-align-middle",
+        "drawio-align-bottom",
+      ]) {
+        qAct(name).disabled = alignDisabled;
+      }
+      const distDisabled = selectedVertices.length < 3;
+      qAct("drawio-dist-h").disabled = distDisabled;
+      qAct("drawio-dist-v").disabled = distDisabled;
+      qAct("drawio-add-page").disabled = !originalRootIsMxfile;
+      qAct("drawio-rename-page").disabled = !pages.length;
+      qAct("drawio-delete-page").disabled = !originalRootIsMxfile || pages.length <= 1;
+      syncColorInputs(selectedVertices[0] || (isVertex ? cell : null));
     }
     updateHint();
+  }
+
+  function alignSelection(mode) {
+    if (!editable || !graph || !model || !window.mxConstants) return;
+    const cells = (graph.getSelectionCells() || []).filter((cell) => cell && model.isVertex(cell));
+    if (cells.length < 2) return;
+    const constants = window.mxConstants;
+    const map = {
+      left: constants.ALIGN_LEFT,
+      center: constants.ALIGN_CENTER,
+      right: constants.ALIGN_RIGHT,
+      top: constants.ALIGN_TOP,
+      middle: constants.ALIGN_MIDDLE,
+      bottom: constants.ALIGN_BOTTOM,
+    };
+    const align = map[mode];
+    if (!align) return;
+    graph.alignCells(align, cells);
+  }
+
+  function distributeSelection(horizontal) {
+    if (!editable || !graph || !model) return;
+    const cells = (graph.getSelectionCells() || []).filter((cell) => cell && model.isVertex(cell));
+    if (cells.length < 3) return;
+    graph.distributeCells(Boolean(horizontal), cells);
+  }
+
+  function applyColorStyle(styleKey, value) {
+    if (!editable || !graph || !model || !styleKey || !value) return;
+    const cells = (graph.getSelectionCells() || []).filter((cell) => cell && model.isVertex(cell));
+    if (!cells.length) return;
+    graph.setCellStyles(styleKey, value, cells);
+  }
+
+  function reloadPageViewer() {
+    connectSourceId = null;
+    undoManager = null;
+    graph = null;
+    model = null;
+    createViewerForPage();
+    updateToolbar();
+  }
+
+  function addPage() {
+    if (!editable || !originalRootIsMxfile) return;
+    saveCurrentModel();
+    const title = `${t("新页面", "New page")} ${pages.length + 1}`;
+    const id = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    pages.push({
+      title,
+      modelXml: '<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel>',
+      diagramAttrs: { id, name: title },
+      modelAttrs: {},
+    });
+    pageIndex = pages.length - 1;
+    refreshPageSelect();
+    reloadPageViewer();
+    onDirty?.();
+  }
+
+  function renamePage() {
+    const page = currentPage();
+    if (!editable || !page) return;
+    openEditorModal({
+      title: t("重命名页面", "Rename page"),
+      value: page.title,
+      onConfirm: (value) => {
+        const next = String(value || "").trim();
+        if (!next || next === page.title) return;
+        saveCurrentModel();
+        page.title = next;
+        page.diagramAttrs = { ...(page.diagramAttrs || {}), name: next };
+        refreshPageSelect();
+        onDirty?.();
+      },
+    });
+  }
+
+  function removeCurrentPage() {
+    if (!editable || !originalRootIsMxfile || pages.length <= 1) return;
+    saveCurrentModel();
+    pages.splice(pageIndex, 1);
+    pageIndex = Math.min(pageIndex, pages.length - 1);
+    refreshPageSelect();
+    reloadPageViewer();
+    onDirty?.();
+  }
+
+  function deletePage() {
+    if (!editable || !originalRootIsMxfile || pages.length <= 1) return;
+    const page = currentPage();
+    openConfirmModal({
+      title: t("删除当前页面？", "Delete current page?"),
+      message: page?.title || "",
+      onConfirm: removeCurrentPage,
+    });
   }
 
   function insertEdge(sourceId, targetCell) {
@@ -270,12 +555,20 @@ export async function mountDrawioViewer(
       onDirty?.();
     });
     graph.getSelectionModel().addListener(window.mxEvent.CHANGE, () => {
-      if (!disposed) updateToolbar();
-    });
-    graph.addListener(window.mxEvent.CLICK, (sender, evt) => {
-      if (!connectSourceId) return;
-      const cell = evt.getProperty("cell");
-      insertEdge(connectSourceId, cell);
+      if (disposed) return;
+      if (connectSourceId) {
+        const target = graph.getSelectionCell();
+        if (target && target.id !== connectSourceId && model.isVertex(target)) {
+          const sourceId = connectSourceId;
+          connectSourceId = null;
+          insertEdge(sourceId, target);
+          return;
+        }
+        if (!target) {
+          connectSourceId = null;
+        }
+      }
+      updateToolbar();
     });
     updateToolbar();
   }
@@ -473,7 +766,7 @@ export async function mountDrawioViewer(
   function exportText() {
     if (graph && editable) {
       graph.stopEditing?.(false);
-      if (currentPage()) currentPage().modelXml = encodeGraphModel();
+      saveCurrentModel();
     }
     return serializeFile();
   }
@@ -521,6 +814,23 @@ export async function mountDrawioViewer(
   qAct("drawio-duplicate").addEventListener("click", duplicateSelected);
   qAct("drawio-rename").addEventListener("click", renameSelected);
   qAct("drawio-delete").addEventListener("click", deleteSelected);
+  qAct("drawio-align-left").addEventListener("click", () => alignSelection("left"));
+  qAct("drawio-align-center").addEventListener("click", () => alignSelection("center"));
+  qAct("drawio-align-right").addEventListener("click", () => alignSelection("right"));
+  qAct("drawio-align-top").addEventListener("click", () => alignSelection("top"));
+  qAct("drawio-align-middle").addEventListener("click", () => alignSelection("middle"));
+  qAct("drawio-align-bottom").addEventListener("click", () => alignSelection("bottom"));
+  qAct("drawio-dist-h").addEventListener("click", () => distributeSelection(true));
+  qAct("drawio-dist-v").addEventListener("click", () => distributeSelection(false));
+  qAct("drawio-add-page").addEventListener("click", () => addPage());
+  qAct("drawio-rename-page").addEventListener("click", () => renamePage());
+  qAct("drawio-delete-page").addEventListener("click", () => deletePage());
+  fillInputEl?.addEventListener("change", () => {
+    applyColorStyle(window.mxConstants?.STYLE_FILLCOLOR || "fillColor", fillInputEl.value);
+  });
+  fontInputEl?.addEventListener("change", () => {
+    applyColorStyle(window.mxConstants?.STYLE_FONTCOLOR || "fontColor", fontInputEl.value);
+  });
   qAct("drawio-save").addEventListener("click", () => {
     commitPendingEdits();
     onSaveRequest?.();
@@ -528,14 +838,9 @@ export async function mountDrawioViewer(
   sheetSelectEl.addEventListener("change", () => {
     const nextIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), pages.length - 1);
     if (nextIndex === pageIndex) return;
-    if (graph && editable && currentPage()) currentPage().modelXml = encodeGraphModel();
+    saveCurrentModel();
     pageIndex = nextIndex;
-    connectSourceId = null;
-    undoManager = null;
-    graph = null;
-    model = null;
-    createViewerForPage();
-    updateToolbar();
+    reloadPageViewer();
   });
 
   let editor;
@@ -602,16 +907,7 @@ export async function mountDrawioViewer(
     } else {
       savePillEl.textContent = t("只读", "Read-only");
     }
-    if (pages.length > 1) {
-      sheetSelectEl.hidden = false;
-      for (let index = 0; index < pages.length; index++) {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = pages[index].title;
-        sheetSelectEl.appendChild(option);
-      }
-      sheetSelectEl.value = String(pageIndex);
-    }
+    refreshPageSelect();
     statusEl.hidden = true;
     hostEl.hidden = false;
     scheduleInitialViewer();
@@ -628,6 +924,7 @@ export async function mountDrawioViewer(
       dispose: () => {
         disposed = true;
         offLanguage();
+        closeEditorModal();
         cancelAnimationFrame(initialRaf);
         if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
         viewerSeq++;
@@ -650,6 +947,7 @@ export async function mountDrawioViewer(
       dispose: () => {
         disposed = true;
         offLanguage();
+        closeEditorModal();
         rootEl.remove();
       },
     };

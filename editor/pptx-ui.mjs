@@ -1390,7 +1390,10 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
       return;
     }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchBarEl.hidden = false; searchInputEl.focus(); searchInputEl.select(); return; }
-    if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); closeInlineEditor(true); onSaveRequest(); return; }
+    if (mod && e.key.toLowerCase() === "s") {
+      // Orca native save emits editor.flush, which commits and syncs.
+      return;
+    }
     if (inInput) return;
 
     if (mod && e.key.toLowerCase() === "a") {

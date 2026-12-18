@@ -211,6 +211,11 @@ export async function mountXmindViewer(
           <button data-act="xm-add-sibling" class="btn btn-icon icon-btn" title="新增同级主题">${ICONS.duplicate}</button>
           <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
           <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
+          <button data-act="xm-note" class="btn btn-icon icon-btn" title="编辑备注">${ICONS.note}</button>
+          <button data-act="xm-move-up" class="btn btn-icon icon-btn" title="上移主题">${ICONS.arrowUp}</button>
+          <button data-act="xm-move-down" class="btn btn-icon icon-btn" title="下移主题">${ICONS.arrowDown}</button>
+          <button data-act="xm-add-sheet" class="btn btn-icon icon-btn" title="新增画布">${ICONS.plus}</button>
+          <button data-act="xm-delete-sheet" class="btn btn-icon icon-btn" title="删除画布">${ICONS.trash}</button>
           <button data-act="xm-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
         <div class="divider"></div>
@@ -256,6 +261,7 @@ export async function mountXmindViewer(
   let selectedJson = null;
   let renderedNodes = [];
   let finishInlineEdit = null;
+  let activeModal = null;
   const undoStack = [];
   const redoStack = [];
 
@@ -320,6 +326,23 @@ export async function mountXmindViewer(
     applyZoom();
   }
 
+  function refreshSheetSelect() {
+    if (sheets.length > 1) {
+      sheetSelectEl.hidden = false;
+      sheetSelectEl.textContent = "";
+      for (let index = 0; index < sheets.length; index++) {
+        const option = document.createElement("option");
+        option.value = String(index);
+        option.textContent = sheets[index].title;
+        sheetSelectEl.appendChild(option);
+      }
+      sheetSelectEl.value = String(Math.min(sheetIndex, sheets.length - 1));
+    } else {
+      sheetSelectEl.hidden = true;
+      sheetSelectEl.textContent = "";
+    }
+  }
+
   function rebuildSheetsFromRaw() {
     if (!Array.isArray(rawData)) return;
     sheets = rawData
@@ -330,6 +353,7 @@ export async function mountXmindViewer(
       .filter((sheet) => sheet.root);
     if (!sheets.length) throw new Error(t("未找到思维导图内容", "No mind map content found"));
     sheetIndex = Math.min(Math.max(0, sheetIndex), sheets.length - 1);
+    refreshSheetSelect();
   }
 
   function buildVisibleTree(raw, path, parent = null) {
@@ -406,16 +430,143 @@ export async function mountXmindViewer(
     return false;
   }
 
+  function findRawBucket(parentRaw, targetRaw) {
+    const buckets = parentRaw?.children;
+    if (!buckets || typeof buckets !== "object") return null;
+    for (const key of CHILD_BUCKETS) {
+      const list = buckets[key];
+      if (!Array.isArray(list)) continue;
+      const idx = list.indexOf(targetRaw);
+      if (idx !== -1) return { list, idx };
+    }
+    return null;
+  }
+
+  function closeEditorModal() {
+    activeModal?.close?.();
+    activeModal = null;
+  }
+
+  function openEditorModal({ title, value, multiline = true, onConfirm }) {
+    closeEditorModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "editor-modal-backdrop";
+    backdrop.setAttribute("data-i18n-skip", "");
+    const box = document.createElement("div");
+    box.className = "editor-modal";
+    const titleEl = document.createElement("div");
+    titleEl.className = "editor-modal-title";
+    titleEl.textContent = title;
+    const field = document.createElement(multiline ? "textarea" : "input");
+    field.className = "editor-modal-field";
+    if (!multiline) field.type = "text";
+    field.value = value || "";
+    const actions = document.createElement("div");
+    actions.className = "editor-modal-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "editor-modal-btn";
+    cancelBtn.textContent = t("取消", "Cancel");
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "editor-modal-btn primary";
+    okBtn.textContent = t("确定", "OK");
+    actions.append(cancelBtn, okBtn);
+    box.append(titleEl, field, actions);
+    backdrop.appendChild(box);
+    const close = () => {
+      backdrop.remove();
+      if (activeModal?.backdrop === backdrop) activeModal = null;
+    };
+    const confirm = () => {
+      const next = field.value;
+      close();
+      if (!disposed) onConfirm?.(next);
+    };
+    cancelBtn.addEventListener("click", close);
+    okBtn.addEventListener("click", confirm);
+    backdrop.addEventListener("pointerdown", (event) => {
+      if (event.target === backdrop) close();
+    });
+    field.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      } else if (event.key === "Enter" && (!multiline || event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        confirm();
+      }
+    });
+    rootEl.appendChild(backdrop);
+    activeModal = { backdrop, close };
+    field.focus();
+    if (!multiline) field.select();
+  }
+
+  function openConfirmModal({ title, message, onConfirm }) {
+    closeEditorModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "editor-modal-backdrop";
+    backdrop.setAttribute("data-i18n-skip", "");
+    const box = document.createElement("div");
+    box.className = "editor-modal";
+    const titleEl = document.createElement("div");
+    titleEl.className = "editor-modal-title";
+    titleEl.textContent = title;
+    const messageEl = document.createElement("div");
+    messageEl.className = "editor-modal-message";
+    messageEl.textContent = message || "";
+    const actions = document.createElement("div");
+    actions.className = "editor-modal-actions";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "editor-modal-btn";
+    cancelBtn.textContent = t("取消", "Cancel");
+    const okBtn = document.createElement("button");
+    okBtn.type = "button";
+    okBtn.className = "editor-modal-btn primary";
+    okBtn.textContent = t("删除", "Delete");
+    actions.append(cancelBtn, okBtn);
+    box.append(titleEl, messageEl, actions);
+    backdrop.appendChild(box);
+    const close = () => {
+      backdrop.remove();
+      if (activeModal?.backdrop === backdrop) activeModal = null;
+    };
+    cancelBtn.addEventListener("click", close);
+    okBtn.addEventListener("click", () => {
+      close();
+      if (!disposed) onConfirm?.();
+    });
+    backdrop.addEventListener("pointerdown", (event) => {
+      if (event.target === backdrop) close();
+    });
+    backdrop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
+    rootEl.appendChild(backdrop);
+    activeModal = { backdrop, close };
+    okBtn.focus();
+  }
+
   function updateEditButtons() {
     if (!editable) return;
     const rootRaw = sheets[sheetIndex]?.root?._raw || null;
     const hasSelection = Boolean(selectedJson);
+    const node = hasSelection ? findVisibleNode(selectedJson) : null;
+    const bucket = node?.parent?.json ? findRawBucket(node.parent.json, selectedJson) : null;
     qAct("xm-undo").disabled = undoStack.length === 0;
     qAct("xm-redo").disabled = redoStack.length === 0;
     qAct("xm-add-child").disabled = !hasSelection;
     qAct("xm-add-sibling").disabled = !hasSelection || selectedJson === rootRaw;
     qAct("xm-rename").disabled = !hasSelection;
     qAct("xm-delete").disabled = !hasSelection || selectedJson === rootRaw;
+    qAct("xm-note").disabled = !hasSelection;
+    qAct("xm-move-up").disabled = !bucket || bucket.idx <= 0;
+    qAct("xm-move-down").disabled = !bucket || bucket.idx >= bucket.list.length - 1;
+    qAct("xm-add-sheet").disabled = !editable || !Array.isArray(rawData);
+    qAct("xm-delete-sheet").disabled = !Array.isArray(rawData) || rawData.length <= 1;
   }
 
   function applyMutation(mutator, { select } = {}) {
@@ -515,6 +666,103 @@ export async function mountXmindViewer(
     if (node) startInlineEdit(node);
   }
 
+  function notesTextOf(raw) {
+    if (!raw?.notes) return "";
+    if (typeof raw.notes === "string") return raw.notes;
+    if (typeof raw.notes.plain?.content === "string") return raw.notes.plain.content;
+    if (typeof raw.notes.content === "string") return raw.notes.content;
+    return "";
+  }
+
+  function editSelectedNotes() {
+    if (!selectedJson) return;
+    const raw = selectedJson;
+    const current = notesTextOf(raw);
+    openEditorModal({
+      title: t("编辑备注", "Edit notes"),
+      value: current,
+      multiline: true,
+      onConfirm: (value) => {
+        const next = String(value ?? "").trim();
+        if (next === current.trim()) return;
+        applyMutation(() => {
+          if (!next) {
+            delete raw.notes;
+            return;
+          }
+          if (raw.notes && typeof raw.notes === "object") {
+            if (!raw.notes.plain || typeof raw.notes.plain !== "object") raw.notes.plain = {};
+            raw.notes.plain.content = next;
+          } else {
+            raw.notes = { plain: { content: next } };
+          }
+        });
+      },
+    });
+  }
+
+  function moveSelectedTopic(direction) {
+    if (!selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    const parent = node?.parent;
+    if (!parent || !parent.json) return;
+    const bucket = findRawBucket(parent.json, selectedJson);
+    if (!bucket) return;
+    const target = bucket.idx + direction;
+    if (target < 0 || target >= bucket.list.length) return;
+    applyMutation(() => {
+      const [item] = bucket.list.splice(bucket.idx, 1);
+      bucket.list.splice(target, 0, item);
+    }, { select: selectedJson });
+  }
+
+  function addSheet() {
+    if (!editable || !Array.isArray(rawData)) return;
+    undoStack.push(JSON.stringify(rawData));
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    const template = rawData[sheetIndex] ? JSON.parse(JSON.stringify(rawData[sheetIndex])) : {};
+    template.id = newTopicId();
+    template.title = `${t("新画布", "New sheet")} ${rawData.length + 1}`;
+    template.rootTopic = {
+      id: newTopicId(),
+      title: t("中心主题", "Central Topic"),
+      children: { attached: [] },
+    };
+    rawData.push(template);
+    sheetIndex = rawData.length - 1;
+    rebuildSheetsFromRaw();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    collapsed = new Set();
+    renderSheet();
+    fitWidth();
+    onDirty?.();
+  }
+
+  function removeCurrentSheet() {
+    if (!editable || !Array.isArray(rawData) || rawData.length <= 1) return;
+    undoStack.push(JSON.stringify(rawData));
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    rawData.splice(sheetIndex, 1);
+    if (sheetIndex >= rawData.length) sheetIndex = rawData.length - 1;
+    rebuildSheetsFromRaw();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    collapsed = new Set();
+    renderSheet();
+    fitWidth();
+    onDirty?.();
+  }
+
+  function deleteCurrentSheet() {
+    if (!editable || !Array.isArray(rawData) || rawData.length <= 1) return;
+    openConfirmModal({
+      title: t("删除当前画布？", "Delete current sheet?"),
+      message: sheets[sheetIndex]?.title || "",
+      onConfirm: removeCurrentSheet,
+    });
+  }
+
   function undo() {
     if (!editable || !undoStack.length) return;
     const current = JSON.stringify(rawData);
@@ -577,6 +825,12 @@ export async function mountXmindViewer(
         event.preventDefault();
         deleteSelectedTopic();
       }
+    } else if (event.altKey && key === "arrowup" && !typing) {
+      event.preventDefault();
+      moveSelectedTopic(-1);
+    } else if (event.altKey && key === "arrowdown" && !typing) {
+      event.preventDefault();
+      moveSelectedTopic(1);
     } else if (key === "f2" && !typing && selectedJson) {
       event.preventDefault();
       renameSelectedTopic();
@@ -808,6 +1062,11 @@ export async function mountXmindViewer(
   qAct("xm-add-sibling").addEventListener("click", () => addSiblingTopic());
   qAct("xm-rename").addEventListener("click", () => renameSelectedTopic());
   qAct("xm-delete").addEventListener("click", () => deleteSelectedTopic());
+  qAct("xm-note").addEventListener("click", () => editSelectedNotes());
+  qAct("xm-move-up").addEventListener("click", () => moveSelectedTopic(-1));
+  qAct("xm-move-down").addEventListener("click", () => moveSelectedTopic(1));
+  qAct("xm-add-sheet").addEventListener("click", () => addSheet());
+  qAct("xm-delete-sheet").addEventListener("click", () => deleteCurrentSheet());
   qAct("xm-save").addEventListener("click", () => {
     commitPendingEdits();
     onSaveRequest?.();
@@ -871,16 +1130,7 @@ export async function mountXmindViewer(
     }
     sheetIndex = Math.min(Math.max(0, initialSheetIndex || 0), sheets.length - 1);
     if (editable) selectedJson = sheets[sheetIndex]?.root?._raw || null;
-    if (sheets.length > 1) {
-      sheetSelectEl.hidden = false;
-      for (let index = 0; index < sheets.length; index++) {
-        const option = document.createElement("option");
-        option.value = String(index);
-        option.textContent = sheets[index].title;
-        sheetSelectEl.appendChild(option);
-      }
-      sheetSelectEl.value = String(sheetIndex);
-    }
+    refreshSheetSelect();
     statusEl.hidden = true;
     viewportEl.hidden = false;
     renderSheet();
@@ -892,6 +1142,7 @@ export async function mountXmindViewer(
     const cleanup = () => {
       disposed = true;
       offLanguage();
+      closeEditorModal();
       if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
       rootEl.remove();
     };
@@ -949,6 +1200,7 @@ export async function mountXmindViewer(
       dispose: () => {
         disposed = true;
         offLanguage();
+        closeEditorModal();
         rootEl.remove();
       },
     };
