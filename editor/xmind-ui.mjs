@@ -215,6 +215,7 @@ export async function mountXmindViewer(
           <button data-act="xm-move-up" class="btn btn-icon icon-btn" title="上移主题">${ICONS.arrowUp}</button>
           <button data-act="xm-move-down" class="btn btn-icon icon-btn" title="下移主题">${ICONS.arrowDown}</button>
           <button data-act="xm-add-sheet" class="btn btn-icon icon-btn" title="新增画布">${ICONS.plus}</button>
+          <button data-act="xm-rename-sheet" class="btn btn-icon icon-btn" title="重命名画布">${ICONS.mdEdit}</button>
           <button data-act="xm-delete-sheet" class="btn btn-icon icon-btn" title="删除画布">${ICONS.trash}</button>
           <button data-act="xm-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
@@ -566,6 +567,7 @@ export async function mountXmindViewer(
     qAct("xm-move-up").disabled = !bucket || bucket.idx <= 0;
     qAct("xm-move-down").disabled = !bucket || bucket.idx >= bucket.list.length - 1;
     qAct("xm-add-sheet").disabled = !editable || !Array.isArray(rawData);
+    qAct("xm-rename-sheet").disabled = !Array.isArray(rawData) || !rawData[sheetIndex];
     qAct("xm-delete-sheet").disabled = !Array.isArray(rawData) || rawData.length <= 1;
   }
 
@@ -761,6 +763,23 @@ export async function mountXmindViewer(
     renderSheet();
     fitWidth();
     onDirty?.();
+  }
+
+  function renameCurrentSheet() {
+    if (!editable || !Array.isArray(rawData) || !rawData[sheetIndex]) return;
+    const current = rawData[sheetIndex].title || sheets[sheetIndex]?.title || "";
+    openEditorModal({
+      title: t("重命名画布", "Rename sheet"),
+      value: current,
+      multiline: false,
+      onConfirm: (value) => {
+        const next = String(value ?? "").trim();
+        if (!next || next === current) return;
+        applyMutation(() => {
+          rawData[sheetIndex].title = next;
+        });
+      },
+    });
   }
 
   function deleteCurrentSheet() {
@@ -1090,6 +1109,7 @@ export async function mountXmindViewer(
   qAct("xm-move-up").addEventListener("click", () => moveSelectedTopic(-1));
   qAct("xm-move-down").addEventListener("click", () => moveSelectedTopic(1));
   qAct("xm-add-sheet").addEventListener("click", () => addSheet());
+  qAct("xm-rename-sheet").addEventListener("click", () => renameCurrentSheet());
   qAct("xm-delete-sheet").addEventListener("click", () => deleteCurrentSheet());
   qAct("xm-save").addEventListener("click", () => {
     commitPendingEdits();

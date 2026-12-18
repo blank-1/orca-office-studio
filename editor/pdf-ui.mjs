@@ -29,6 +29,13 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
+          <input data-role="pdf-search" class="size-input pdf-search" type="search" placeholder="搜索 PDF…" title="搜索 PDF (Ctrl+F)" />
+          <span data-role="pdf-search-count" class="meta-text"></span>
+          <button data-act="pdf-search-prev" class="btn btn-icon icon-btn" title="上一个匹配">${ICONS.chevronLeft}</button>
+          <button data-act="pdf-search-next" class="btn btn-icon icon-btn" title="下一个匹配">${ICONS.chevronRight}</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
           <button data-act="pdf-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="pdf-fit" class="btn btn-icon icon-btn" title="适应宽度">${ICONS.fit}</button>
           <button data-act="pdf-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
@@ -51,6 +58,8 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   const scrollerEl = rootEl.querySelector('[data-role="pdf-scroll"]');
   const pagesEl = rootEl.querySelector('[data-role="pdf-pages"]');
   const outlineSelectEl = rootEl.querySelector('[data-role="pdf-outline"]');
+  const searchInputEl = rootEl.querySelector('[data-role="pdf-search"]');
+  const searchCountEl = rootEl.querySelector('[data-role="pdf-search-count"]');
   const savePillEl = rootEl.querySelector(".save-pill");
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
@@ -69,6 +78,15 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   let resizeFrame = 0;
   let lastViewportWidth = 0;
   let lastViewportHeight = 0;
+  let searchTimer = 0;
+  let searchSeq = 0;
+  let searchMatches = [];
+  let searchByPage = new Map();
+  let currentMatch = null;
+  let currentMatchIndex = -1;
+  const textContentCache = new Map();
+  const canHighlight =
+    typeof globalThis.Highlight === "function" && Boolean(globalThis.CSS?.highlights);
 
   function setSaveState(kind, label) {
     if (!savePillEl) return;
@@ -83,6 +101,161 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   }
 
   const scale = () => fitScale * zoom;
+
+  async function getPageTextContent(pageNumber) {
+    let pending = textContentCache.get(pageNumber);
+    if (!pending) {
+      pending = pdf.getPage(pageNumber).then((page) => page.getTextContent());
+      textContentCache.set(pageNumber, pending);
+    }
+    return await pending;
+  }
+
+  function rebuildSearchHighlights() {
+    if (!canHighlight) return;
+    const highlights = globalThis.CSS.highlights;
+    const allRanges = [];
+    const currentRanges = [];
+    for (const [pageNumber, list] of searchByPage) {
+      const slot = slots[pageNumber - 1];
+      if (!slot?.textDivs) continue;
+      for (const match of list) {
+        for (const piece of match.pieces) {
+          const div = slot.textDivs[piece.itemIndex];
+          const node = div?.firstChild;
+          if (!node || node.nodeType !== 3) continue;
+          const length = node.nodeValue?.length || 0;
+          const start = Math.max(0, Math.min(piece.start, length));
+          const end = Math.max(start, Math.min(piece.end, length));
+          if (end <= start) continue;
+          const range = document.createRange();
+          range.setStart(node, start);
+          range.setEnd(node, end);
+          allRanges.push(range);
+          if (match === currentMatch) currentRanges.push(range);
+        }
+      }
+    }
+    highlights.set("pdf-search", new Highlight(...allRanges));
+    highlights.set("pdf-search-current", new Highlight(...currentRanges));
+  }
+
+  function applySearchHighlightsToSlot(slot) {
+    if (!searchByPage.size) return;
+    if (slot && searchByPage.has(slot.pageNumber)) rebuildSearchHighlights();
+  }
+
+  async function searchPageFor(pageNumber, needle) {
+    const content = await getPageTextContent(pageNumber);
+    const parts = [];
+    let full = "";
+    let divIndex = 0;
+    for (const item of content?.items || []) {
+      if (typeof item.str !== "string") continue;
+      parts.push({ divIndex, start: full.length, str: item.str });
+      full += item.str;
+      if (item.hasEOL) full += "\n";
+      divIndex++;
+    }
+    if (!needle) return [];
+    const haystack = full.toLowerCase();
+    const results = [];
+    let from = 0;
+    while (results.length < 200) {
+      const index = haystack.indexOf(needle, from);
+      if (index === -1) break;
+      const end = index + needle.length;
+      const pieces = [];
+      for (const part of parts) {
+        const partStart = part.start;
+        const partEnd = part.start + part.str.length;
+        if (partEnd <= index || partStart >= end) continue;
+        const start = Math.max(index, partStart) - partStart;
+        const pieceEnd = Math.min(end, partEnd) - partStart;
+        if (pieceEnd > start && part.str.length) {
+          pieces.push({ itemIndex: part.divIndex, start, end: pieceEnd });
+        }
+      }
+      if (pieces.length) results.push({ pageNumber, pieces });
+      from = end;
+    }
+    return results;
+  }
+
+  function updateSearchCount() {
+    if (!searchCountEl) return;
+    if (!searchMatches.length) {
+      searchCountEl.textContent = searchInputEl.value.trim() ? "0 / 0" : "";
+      return;
+    }
+    searchCountEl.textContent = `${Math.max(0, currentMatchIndex) + 1} / ${searchMatches.length}`;
+  }
+
+  function showSearchMatch(index) {
+    if (!searchMatches.length) {
+      currentMatch = null;
+      currentMatchIndex = -1;
+      updateSearchCount();
+      rebuildSearchHighlights();
+      return;
+    }
+    const total = searchMatches.length;
+    currentMatchIndex = ((index % total) + total) % total;
+    currentMatch = searchMatches[currentMatchIndex];
+    updateSearchCount();
+    goToPage(currentMatch.pageNumber);
+    const slot = slots[currentMatch.pageNumber - 1];
+    if (slot && slot.rendered !== generation && visible.has(slot.box)) {
+      void renderSlot(slot);
+    }
+    rebuildSearchHighlights();
+  }
+
+  async function performSearch(rawQuery) {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    const query = String(rawQuery ?? "").trim();
+    const seq = ++searchSeq;
+    if (!query) {
+      searchMatches = [];
+      searchByPage = new Map();
+      currentMatch = null;
+      currentMatchIndex = -1;
+      updateSearchCount();
+      rebuildSearchHighlights();
+      return;
+    }
+    searchCountEl.textContent = "…";
+    const needle = query.toLowerCase();
+    const results = [];
+    const pageCount = pdf?.numPages || 0;
+    for (let pageNumber = 1; pageNumber <= pageCount; pageNumber++) {
+      if (disposed || seq !== searchSeq) return;
+      try {
+        const pageResults = await searchPageFor(pageNumber, needle);
+        if (disposed || seq !== searchSeq) return;
+        results.push(...pageResults);
+      } catch {
+        // Skip unreadable text pages
+      }
+      if (results.length >= 500) break;
+    }
+    if (disposed || seq !== searchSeq) return;
+    searchMatches = results.slice(0, 500);
+    searchByPage = new Map();
+    for (const match of searchMatches) {
+      const list = searchByPage.get(match.pageNumber);
+      if (list) list.push(match);
+      else searchByPage.set(match.pageNumber, [match]);
+    }
+    currentMatch = null;
+    currentMatchIndex = -1;
+    if (searchMatches.length) showSearchMatch(0);
+    else {
+      updateSearchCount();
+      rebuildSearchHighlights();
+    }
+  }
 
   function layout() {
     if (!slots.length) return;
@@ -102,6 +275,9 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     slot.rendered = generation;
     const gen = generation;
     try {
+      slot.textLayer?.cancel?.();
+      slot.textLayer = null;
+      slot.textDivs = null;
       const page = await pdf.getPage(slot.pageNumber);
       if (disposed || gen !== generation) return;
       const viewport = page.getViewport({ scale: scale() });
@@ -121,7 +297,31 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       slot.box.style.width = `${Math.max(1, Math.round(viewport.width))}px`;
       slot.box.style.height = `${Math.max(1, Math.round(viewport.height))}px`;
       slot.box.replaceChildren(canvas);
+      if (pdfjs.TextLayer) {
+        try {
+          const textDiv = document.createElement("div");
+          textDiv.className = "textLayer pdf-text-layer";
+          textDiv.style.setProperty("--scale-factor", String(viewport.scale));
+          slot.box.appendChild(textDiv);
+          const textContent = await getPageTextContent(slot.pageNumber);
+          if (disposed || gen !== generation) return;
+          const textLayer = new pdfjs.TextLayer({
+            textContentSource: textContent,
+            container: textDiv,
+            viewport,
+          });
+          slot.textLayer = textLayer;
+          await textLayer.render();
+          if (disposed || gen !== generation || slot.textLayer !== textLayer) return;
+          slot.textDivs = textLayer.textDivs;
+          applySearchHighlightsToSlot(slot);
+        } catch (err) {
+          if (disposed || gen !== generation) return;
+          console.warn(`PDF text layer ${slot.pageNumber} failed`, err);
+        }
+      }
     } catch (err) {
+      if (disposed || gen !== generation) return;
       slot.rendered = -1;
       console.error(`PDF page ${slot.pageNumber} failed to render`, err);
     }
@@ -259,10 +459,50 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     const pageNumber = Number(option?.dataset.page);
     if (Number.isFinite(pageNumber) && pageNumber > 0) goToPage(pageNumber);
   });
+  searchInputEl.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      void performSearch(searchInputEl.value);
+    }, 240);
+  });
+  searchInputEl.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") {
+      event.preventDefault();
+      clearTimeout(searchTimer);
+      searchTimer = 0;
+      if (searchMatches.length) {
+        showSearchMatch(
+          (currentMatchIndex < 0 ? 0 : currentMatchIndex) + (event.shiftKey ? -1 : 1),
+        );
+      } else {
+        void performSearch(searchInputEl.value);
+      }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      searchInputEl.value = "";
+      void performSearch("");
+      searchInputEl.blur();
+    }
+  });
+  qAct("pdf-search-prev").addEventListener("click", () => {
+    showSearchMatch((currentMatchIndex < 0 ? 0 : currentMatchIndex) - 1);
+  });
+  qAct("pdf-search-next").addEventListener("click", () => {
+    showSearchMatch((currentMatchIndex < 0 ? 0 : currentMatchIndex) + 1);
+  });
   scrollerEl.addEventListener("scroll", onScroll, { passive: true });
 
   function onKeyDown(event) {
     if (disposed) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = String(event.key || "").toLowerCase();
+    if (mod && key === "f") {
+      event.preventDefault();
+      searchInputEl.focus();
+      searchInputEl.select();
+      return;
+    }
     const target = event.target;
     if (
       target instanceof HTMLInputElement ||
@@ -272,8 +512,6 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     ) {
       return;
     }
-    const mod = event.ctrlKey || event.metaKey;
-    const key = String(event.key || "").toLowerCase();
     if (key === "pagedown") {
       event.preventDefault();
       goToPage(currentPage + 1);
@@ -377,7 +615,14 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       dispose: () => {
         disposed = true;
         generation++;
+        searchSeq++;
+        clearTimeout(searchTimer);
         cancelAnimationFrame(resizeFrame);
+        if (canHighlight) {
+          globalThis.CSS.highlights.delete("pdf-search");
+          globalThis.CSS.highlights.delete("pdf-search-current");
+        }
+        for (const slot of slots) slot.textLayer?.cancel?.();
         window.removeEventListener("keydown", onKeyDown);
         try {
           io?.disconnect();

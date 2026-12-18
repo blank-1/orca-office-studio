@@ -351,6 +351,7 @@ const EN = {
   "下移主题": "Move topic down",
   "新增画布": "Add sheet",
   "删除画布": "Delete sheet",
+  "重命名画布": "Rename sheet",
   "新增子主题 (Tab)": "Add child topic (Tab)",
   "新增同级主题 (Enter)": "Add sibling topic (Enter)",
   "复制图形 (Ctrl+D)": "Duplicate shape (Ctrl+D)",
@@ -385,6 +386,10 @@ const EN = {
   "删除当前画布？": "Delete current sheet?",
   "书签": "Bookmarks",
   "第": "Page",
+  "搜索 PDF…": "Search PDF…",
+  "搜索 PDF (Ctrl+F)": "Search PDF (Ctrl+F)",
+  "上一个匹配": "Previous match",
+  "下一个匹配": "Next match",
 };
 
 const ZH = Object.fromEntries(Object.entries(EN).map(([zh, en]) => [en, zh]));
