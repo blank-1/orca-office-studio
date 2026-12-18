@@ -4,7 +4,7 @@
  * and only re-serializes mutated worksheet/workbook XML parts.
  */
 
-import { JSZip } from "../vendor/jszip.mjs";
+import { ZipArchive } from "../zip.mjs";
 import {
   NS_CT,
   NS_R,
@@ -373,7 +373,7 @@ export class XlsxWorkbook {
   }
 
   static async load(bytes, options = {}) {
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await ZipArchive.loadAsync(bytes);
     const xmlCodec = {
       parseXml: options.parseXml || defaultParseXml,
       serializeXml: options.serializeXml || defaultSerializeXml,

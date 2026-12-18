@@ -6,14 +6,12 @@
 
 import { applyI18n, getLang, initI18n, onLanguageChange, setLang, t } from "./i18n.mjs";
 
-// Load only the editor implementation and vendor payload needed by the opened format.
+// Load only the editor implementation needed by the opened format.
 const EDITOR_LOADERS = Object.freeze({
   pptx: () => import("./pptx-ui.mjs").then((mod) => mod.mountPptxEditor),
   docx: () => import("./docx-ui.mjs").then((mod) => mod.mountDocxEditor),
   xlsx: () => import("./xlsx-ui.mjs").then((mod) => mod.mountXlsxEditor),
-  pdf: () => import("./pdf-ui.mjs").then((mod) => mod.mountPdfViewer),
   xmind: () => import("./xmind-ui.mjs").then((mod) => mod.mountXmindViewer),
-  drawio: () => import("./drawio-ui.mjs").then((mod) => mod.mountDrawioViewer),
   excalidraw: () => import("./excalidraw-ui.mjs").then((mod) => mod.mountExcalidrawViewer),
   markdown: () => import("./markdown-ui.mjs").then((mod) => mod.mountMarkdownEditor),
 });
@@ -38,10 +36,7 @@ const FORMAT_MAP = Object.freeze({
   xlsm: "xlsx",
   xltx: "xlsx",
   xltm: "xlsx",
-  pdf: "pdf",
   xmind: "xmind",
-  drawio: "drawio",
-  dio: "drawio",
   excalidraw: "excalidraw",
   doc: "legacy",
   dot: "legacy",
@@ -363,7 +358,7 @@ async function handleDocument(doc) {
     return;
   }
 
-  const isTextKind = kind === "markdown" || kind === "drawio" || kind === "excalidraw";
+  const isTextKind = kind === "markdown" || kind === "excalidraw";
   if (isTextKind) {
     if (!content || content.kind !== "text" || typeof content.text !== "string") {
       setStatus(
@@ -406,7 +401,7 @@ async function handleDocument(doc) {
       bytes: !isTextKind ? content.bytes : undefined,
       text: isTextKind ? content.text : undefined,
       fileType: doc.fileType,
-      readOnly: kind === "pdf" || kind === "excalidraw" ? true : hostState.readOnly,
+      readOnly: kind === "excalidraw" ? true : hostState.readOnly,
       initialSlideIndex: prevState.slideIndex || 0,
       initialSheetIndex: prevState.sheetIndex || 0,
       initialPageIndex: prevState.pageIndex || 0,

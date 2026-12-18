@@ -5,7 +5,7 @@
  * - Legacy `content.xml` / raw XML files: read-only fallback.
  */
 
-import { JSZip } from "./vendor/jszip.mjs";
+import { ZipArchive } from "./zip.mjs";
 import { ICONS } from "./icons.mjs";
 import { onLanguageChange, t } from "./i18n.mjs";
 
@@ -275,7 +275,7 @@ function sheetsFromXmlDocument(doc) {
 export async function parseXmind(bytes) {
   let zip = null;
   try {
-    zip = await JSZip.loadAsync(bytes);
+    zip = await ZipArchive.loadAsync(bytes);
   } catch {
     zip = null;
   }
@@ -1908,7 +1908,7 @@ export async function mountXmindViewer(
   try {
     sourceBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     try {
-      zip = await JSZip.loadAsync(sourceBytes);
+      zip = await ZipArchive.loadAsync(sourceBytes);
     } catch {
       zip = null;
     }

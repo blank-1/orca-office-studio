@@ -4,7 +4,7 @@
  * and only re-serializes mutated `word/document.xml`.
  */
 
-import { JSZip } from "../vendor/jszip.mjs";
+import { ZipArchive } from "../zip.mjs";
 import { t as translate } from "../i18n.mjs";
 import { cssToOoxmlHex } from "./colors.mjs";
 import {
@@ -332,7 +332,7 @@ export class DocxDocument {
   }
 
   static async load(bytes, options = {}) {
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await ZipArchive.loadAsync(bytes);
     const xmlCodec = {
       parseXml: options.parseXml || defaultParseXml,
       serializeXml: options.serializeXml || defaultSerializeXml,

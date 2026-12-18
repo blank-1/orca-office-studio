@@ -11,7 +11,7 @@
   "id": "office-studio",
   "name": "Office Studio",
   "version": "0.3.0",
-  "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), XMind, Draw.io and Markdown offline, with PDF and Excalidraw viewers, inside Orca tabs. 支持中文/English 界面切换。",
+  "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), XMind, Markdown and Excalidraw offline, inside Orca tabs. 支持中文/English 界面切换。",
   "author": {
     "name": "crimama",
     "url": "https://github.com/crimama"
@@ -75,29 +75,6 @@
         "entry": "editor/index.html",
         "priority": "default",
         "contentKind": "bytes",
-        "frame": "isolated"
-      },
-      {
-        "id": "pdf-viewer",
-        "title": "PDF Viewer / PDF 阅读器",
-        "extensions": [
-          ".pdf"
-        ],
-        "entry": "editor/index.html",
-        "priority": "option",
-        "contentKind": "bytes",
-        "frame": "isolated"
-      },
-      {
-        "id": "drawio-viewer",
-        "title": "Draw.io Viewer / 流程图",
-        "extensions": [
-          ".drawio",
-          ".dio"
-        ],
-        "entry": "editor/drawio.html",
-        "priority": "default",
-        "contentKind": "text",
         "frame": "isolated"
       },
       {

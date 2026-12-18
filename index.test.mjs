@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { JSZip } from "./editor/vendor/jszip.mjs";
+import { ZipArchive } from "./editor/zip.mjs";
 import { PptxDeck, txBodyPlainText } from "./editor/ooxml/model.mjs";
 import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
 import { XlsxWorkbook } from "./editor/ooxml/xlsx-model.mjs";
@@ -185,7 +185,7 @@ function serializeMiniXml(doc) {
 const xmlCodec = { parseXml: parseMiniXml, serializeXml: serializeMiniXml };
 
 async function makeSamplePptxBytes() {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -402,7 +402,7 @@ test("PPTX supports connectors, tables, image embedding, background, rotation, c
 });
 
 test("DOCX loads, resolves styles, edits paragraphs and tables, and round-trips losslessly", async () => {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file("word/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:styleId="1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="32"/></w:rPr></w:style>
@@ -445,7 +445,7 @@ test("DOCX loads, resolves styles, edits paragraphs and tables, and round-trips 
 });
 
 test("XLSX loads, evaluates formulas, edits cells/rows/sheets, and round-trips losslessly", async () => {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
@@ -553,7 +553,7 @@ test("v0.3.0: PPTX multi-select move/align/delete, line spacing, table col/row r
 
 test("v0.3.0: DOCX line spacing, cell alignment, table sizing & XLSX col/row resize and cell alignment", async () => {
   // DOCX check
-  const dZip = new JSZip();
+  const dZip = new ZipArchive();
   dZip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
@@ -578,7 +578,7 @@ test("v0.3.0: DOCX line spacing, cell alignment, table sizing & XLSX col/row res
   assert.equal(dBlocks[1].rows[0].cells[0].valign, "bottom");
 
   // XLSX check
-  const xZip = new JSZip();
+  const xZip = new ZipArchive();
   xZip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets>
@@ -661,7 +661,7 @@ test("Markdown interactive task checkboxes carry source line indices only when e
 });
 
 test("XMind parser reads content.json sheets and attached children", async () => {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file(
     "content.json",
     JSON.stringify([
@@ -716,7 +716,7 @@ test("Excalidraw parser drops deleted elements and keeps files/appState", () => 
 });
 
 test("XLSX cell formatting applies to one cell, preserves raw/formula, resets fill, and round-trips", async () => {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
@@ -827,7 +827,7 @@ test("XLSX cell formatting applies to one cell, preserves raw/formula, resets fi
 });
 
 test("XLSX setCellStyle creates styles.xml when missing, clamps font size, and resets fill by id", async () => {
-  const zip = new JSZip();
+  const zip = new ZipArchive();
   zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets>

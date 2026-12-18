@@ -5,7 +5,7 @@
  * byte-for-byte and only re-serializes XML parts mutated by the user.
  */
 
-import { JSZip } from "../vendor/jszip.mjs";
+import { ZipArchive } from "../zip.mjs";
 import { getLang, t as translate } from "../i18n.mjs";
 import {
   DEFAULT_COLOR_MAP,
@@ -747,7 +747,7 @@ function applyPlainTextToTxBody(doc, txBodyEl, text) {
 
 export class PptxDeck {
   /**
-   * @param {JSZip} zip
+   * @param {ZipArchive} zip
    * @param {{ parseXml: (s: string) => Document, serializeXml: (d: Document) => string }} xmlCodec
    */
   constructor(zip, xmlCodec) {
@@ -774,7 +774,7 @@ export class PptxDeck {
   }
 
   static async load(bytes, options = {}) {
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await ZipArchive.loadAsync(bytes);
     const xmlCodec = {
       parseXml: options.parseXml || defaultParseXml,
       serializeXml: options.serializeXml || defaultSerializeXml,
