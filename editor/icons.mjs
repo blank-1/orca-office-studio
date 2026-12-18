@@ -46,6 +46,9 @@ export const ICONS = {
   bulletList: svg(
     '<circle cx="3" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="0.9" fill="currentColor" stroke="none"/><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/>',
   ),
+  indentInc: svg('<path d="M2.5 3.5h11M6.5 6.5h7M6.5 9.5h7M2.5 12.5h11M2.5 8h3M4.5 6.5 6 8l-1.5 1.5"/>'),
+  indentDec: svg('<path d="M2.5 3.5h11M6.5 6.5h7M6.5 9.5h7M2.5 12.5h11M5.5 8h-3M4 6.5 2.5 8 4 9.5"/>'),
+  sum: svg('<path d="M12.5 3.5H3.5l4.5 4.5-4.5 4.5h9"/>'),
   outline: svg('<path d="M3 4h1.5M6.5 4h6.5M3 8h1.5M6.5 8h6.5M3 12h1.5M6.5 12h6.5"/>'),
 
   distH: svg(

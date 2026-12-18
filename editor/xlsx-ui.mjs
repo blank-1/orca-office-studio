@@ -8,6 +8,29 @@ import { ICONS } from "./icons.mjs";
 
 const MAX_UNDO = 50;
 
+export function computeAutoSumFormula(data, row, col) {
+  if (!data?.cells || row < 0 || col < 0) return null;
+  const numericAt = (r, c) => {
+    const cell = data.cells.get(`${r},${c}`);
+    if (!cell || cell.raw === "") return null;
+    const n = Number(cell.display);
+    return Number.isFinite(n) ? n : null;
+  };
+  const rowEnd = row - 1;
+  let startRow = rowEnd;
+  while (startRow >= 0 && numericAt(startRow, col) !== null) startRow--;
+  const firstRow = startRow + 1;
+  if (rowEnd >= firstRow) {
+    return `=SUM(${formatCellRef(firstRow, col)}:${formatCellRef(rowEnd, col)})`;
+  }
+  const colEnd = col - 1;
+  let startCol = colEnd;
+  while (startCol >= 0 && numericAt(row, startCol) !== null) startCol--;
+  const firstCol = startCol + 1;
+  if (colEnd < firstCol) return null;
+  return `=SUM(${formatCellRef(row, firstCol)}:${formatCellRef(row, colEnd)})`;
+}
+
 export async function mountXlsxEditor(container, { bytes, fileType, readOnly, initialSheetIndex = 0, onDirty, onSaveRequest }) {
   const wb = await XlsxWorkbook.load(bytes);
 
@@ -26,6 +49,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         <div class="toolbar-group">
           <button data-act="row-add" class="btn btn-icon icon-btn" title="在当前行上方插入">${ICONS.insertRow}</button>
           <button data-act="row-del" class="btn btn-icon icon-btn btn-danger" title="删除当前行">${ICONS.deleteRow}</button>
+          <button data-act="col-add" class="btn btn-icon icon-btn" title="插入列">${ICONS.insertCol}</button>
+          <button data-act="col-del" class="btn btn-icon icon-btn btn-danger" title="删除列">${ICONS.deleteCol}</button>
           <button data-act="clear-cell" class="btn btn-icon icon-btn" title="清空单元格 (Delete)">${ICONS.clear}</button>
         </div>
         <div class="divider"></div>
@@ -45,6 +70,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           <label class="toolbar-color" title="文字颜色"><input data-role="font-color" type="color" value="#000000" /></label>
           <label class="toolbar-color" title="填充颜色"><input data-role="fill-color" type="color" value="#ffffff" /></label>
           <button data-act="nofill" class="btn btn-icon icon-btn" title="无填充">${ICONS.noFill}</button>
+          <button data-act="autosum" class="btn btn-icon icon-btn" title="自动求和 (Alt+=)">${ICONS.sum}</button>
         </div>
         <span class="spacer"></span>
         <button data-act="find" class="btn btn-icon icon-btn" title="查找 (Ctrl+F)">${ICONS.find}</button>
@@ -71,7 +97,11 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       <footer class="sheet-tabs-bar">
         <div data-role="sheet-tabs" class="sheet-tabs"></div>
         <button data-act="sheet-add" class="btn" title="添加新工作表">+ 工作表</button>
+        <button data-act="sheet-rename" class="btn" title="重命名当前工作表">重命名</button>
         <button data-act="sheet-del" class="btn btn-danger" title="删除当前工作表">删除工作表</button>
+        <span class="spacer"></span>
+        <span class="meta-text">单元格</span>
+        <span data-role="status-ref" class="status-ref">A1</span>
       </footer>
     </div>
   `;
@@ -83,6 +113,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   const metaEl = qRole("meta");
   const savePillEl = qRole("save-pill");
   const cellRefEl = qRole("cell-ref");
+  const statusRefEl = qRole("status-ref");
   const formulaInputEl = qRole("formula-input");
   const gridWrapEl = qRole("grid-wrap");
   const sheetTabsEl = qRole("sheet-tabs");
@@ -165,12 +196,29 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     }
   }
 
-  function openInlineCell(td, row, col, initialRaw) {
+  function renameSheetAt(sheetIndex) {
+    if (readOnly) return;
+    const sheet = wb.sheets[sheetIndex];
+    if (!sheet) return;
+    const nextName = prompt(t("新工作表名称：", "New sheet name:"), sheet.name);
+    if (nextName && nextName.trim() && nextName.trim() !== sheet.name) {
+      mutate(() => wb.renameSheet(sheetIndex, nextName.trim()));
+    }
+  }
+
+  function autoSumAtSelection() {
+    if (readOnly) return;
+    const data = wb.getSheetData(st.sheetIndex);
+    const formula = computeAutoSumFormula(data, st.selRow, st.selCol);
+    if (formula) mutate(() => wb.setCellValue(st.sheetIndex, st.selRow, st.selCol, formula));
+  }
+
+  function openInlineCell(td, row, col, initialRaw, seedValue = null) {
     if (readOnly) return;
     commitInlineCell(true);
     const input = document.createElement("input");
     input.className = "xlsx-cell-input";
-    input.value = initialRaw;
+    input.value = seedValue !== null ? seedValue : initialRaw;
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
       if (e.key === "Enter") {
@@ -191,7 +239,12 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     td.appendChild(input);
     st.activeCellInput = { input, row, col, initialRaw };
     input.focus();
-    input.select();
+    if (seedValue !== null) {
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
+    } else {
+      input.select();
+    }
   }
 
   function selectedCellStyle() {
@@ -220,7 +273,9 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     st.selRow = Math.max(0, Math.min(r, data.rowCount - 1));
     st.selCol = Math.max(0, Math.min(c, data.colCount - 1));
     const cell = data.cells.get(`${st.selRow},${st.selCol}`);
-    cellRefEl.textContent = formatCellRef(st.selRow, st.selCol);
+    const ref = formatCellRef(st.selRow, st.selCol);
+    cellRefEl.textContent = ref;
+    statusRefEl.textContent = ref;
     formulaInputEl.value = cell?.raw || "";
     syncFormatControls(cell?.style || null);
     for (const td of gridWrapEl.querySelectorAll("td.selected")) td.classList.remove("selected");
@@ -239,8 +294,12 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     qAct("save").disabled = readOnly;
     qAct("row-add").disabled = readOnly;
     qAct("row-del").disabled = readOnly;
+    qAct("col-add").disabled = readOnly;
+    qAct("col-del").disabled = readOnly;
     qAct("clear-cell").disabled = readOnly;
+    qAct("autosum").disabled = readOnly;
     qAct("sheet-add").disabled = readOnly;
+    qAct("sheet-rename").disabled = readOnly;
     qAct("sheet-del").disabled = readOnly || wb.sheetCount <= 1;
     formulaInputEl.readOnly = readOnly;
 
@@ -259,13 +318,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         st.selCol = 0;
         render();
       });
-      btn.addEventListener("dblclick", () => {
-        if (readOnly) return;
-        const nextName = prompt(t("新工作表名称：", "New sheet name:"), sh.name);
-        if (nextName && nextName.trim() !== sh.name) {
-          mutate(() => wb.renameSheet(idx, nextName.trim()));
-        }
-      });
+      btn.addEventListener("dblclick", () => renameSheetAt(idx));
       sheetTabsEl.appendChild(btn);
     });
 
@@ -424,7 +477,9 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     gridWrapEl.appendChild(table);
 
     const curCell = data.cells.get(`${st.selRow},${st.selCol}`);
-    cellRefEl.textContent = formatCellRef(st.selRow, st.selCol);
+    const currentRef = formatCellRef(st.selRow, st.selCol);
+    cellRefEl.textContent = currentRef;
+    statusRefEl.textContent = currentRef;
     syncFormatControls(curCell?.style || null);
     if (document.activeElement !== formulaInputEl) {
       formulaInputEl.value = curCell?.raw || "";
@@ -447,6 +502,16 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   qAct("save").addEventListener("click", () => { commitInlineCell(true); onSaveRequest(); });
   qAct("row-add").addEventListener("click", () => mutate(() => wb.insertRow(st.sheetIndex, st.selRow)));
   qAct("row-del").addEventListener("click", () => mutate(() => wb.deleteRow(st.sheetIndex, st.selRow)));
+  qAct("col-add").addEventListener("click", () => {
+    if (mutate(() => wb.insertColumn(st.sheetIndex, st.selCol))) render();
+  });
+  qAct("col-del").addEventListener("click", () => {
+    if (!mutate(() => wb.deleteColumn(st.sheetIndex, st.selCol))) return;
+    const data = wb.getSheetData(st.sheetIndex);
+    st.selCol = Math.max(0, Math.min(st.selCol, Math.max(0, (data?.colCount || 1) - 1)));
+    render();
+  });
+  qAct("autosum").addEventListener("click", autoSumAtSelection);
   qAct("clear-cell").addEventListener("click", () => mutate(() => wb.setCellValue(st.sheetIndex, st.selRow, st.selCol, "")));
   qAct("align-l").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { horizontal: "left" })));
   qAct("align-c").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { horizontal: "center" })));
@@ -497,6 +562,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     const idx = mutate(() => wb.addSheet());
     if (typeof idx === "number" && idx >= 0) { st.sheetIndex = idx; st.selRow = 0; st.selCol = 0; render(); }
   });
+  qAct("sheet-rename").addEventListener("click", () => renameSheetAt(st.sheetIndex));
   qAct("sheet-del").addEventListener("click", () => {
     if (mutate(() => wb.deleteSheet(st.sheetIndex))) {
       st.sheetIndex = Math.min(st.sheetIndex, wb.sheetCount - 1);
@@ -540,8 +606,27 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchBarEl.hidden = false; searchInputEl.focus(); return; }
     if (inInput) return;
+    if (e.altKey && e.key === "=" && !readOnly) { e.preventDefault(); autoSumAtSelection(); return; }
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+
+    if (!readOnly && !mod && !e.altKey && !e.isComposing) {
+      if (e.key === "F2") {
+        e.preventDefault();
+        const td = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
+        const cell = wb.getSheetData(st.sheetIndex)?.cells.get(`${st.selRow},${st.selCol}`);
+        if (td) openInlineCell(td, st.selRow, st.selCol, cell?.raw || "");
+        return;
+      }
+      if (e.key.length === 1) {
+        const td = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
+        if (td) {
+          e.preventDefault();
+          openInlineCell(td, st.selRow, st.selCol, "", e.key);
+          return;
+        }
+      }
+    }
 
     if (e.key === "ArrowUp") { e.preventDefault(); selectCell(st.selRow - 1, st.selCol); }
     else if (e.key === "ArrowDown") { e.preventDefault(); selectCell(st.selRow + 1, st.selCol); }

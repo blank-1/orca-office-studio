@@ -1006,6 +1006,121 @@ export class XlsxWorkbook {
     return true;
   }
 
+  _shiftSheetCols(sheetDoc, col0, removing) {
+    const colsEl = child(sheetDoc.documentElement, "cols");
+    if (!colsEl) return;
+    const target = col0 + 1;
+    for (const colEl of [...children(colsEl, "col")]) {
+      let min = numAttr(colEl, "min", 1) || 1;
+      let max = numAttr(colEl, "max", min) || min;
+      if (!removing) {
+        if (max >= target) {
+          if (min >= target) min += 1;
+          max += 1;
+        }
+      } else if (max >= target) {
+        if (min > target) {
+          min -= 1;
+          max -= 1;
+        } else if (min === max) {
+          colsEl.removeChild(colEl);
+          continue;
+        } else {
+          max -= 1;
+        }
+      }
+      colEl.setAttribute("min", String(min));
+      colEl.setAttribute("max", String(max));
+    }
+    if (children(colsEl, "col").length === 0 && colsEl.parentNode) colsEl.parentNode.removeChild(colsEl);
+  }
+
+  _shiftSheetMerges(sheetDoc, col0, removing) {
+    const mergeCellsEl = child(sheetDoc.documentElement, "mergeCells");
+    if (!mergeCellsEl) return;
+    for (const mc of [...children(mergeCellsEl, "mergeCell")]) {
+      const ref = attr(mc, "ref") || "";
+      const [aStr, bStr] = ref.split(":");
+      const a = parseCellRef(aStr);
+      const b = parseCellRef(bStr);
+      if (!a || !b) continue;
+      const r0 = Math.min(a.row, b.row);
+      const r1 = Math.max(a.row, b.row);
+      let c0 = Math.min(a.col, b.col);
+      let c1 = Math.max(a.col, b.col);
+      let remove = false;
+      if (!removing) {
+        if (c1 < col0) {
+          // left of insertion target
+        } else if (c0 >= col0) {
+          c0 += 1;
+          c1 += 1;
+        } else {
+          c1 += 1;
+        }
+      } else if (c1 < col0) {
+        // left of deleted column
+      } else if (c0 > col0) {
+        c0 -= 1;
+        c1 -= 1;
+      } else if (c0 === c1) {
+        remove = true;
+      } else {
+        c1 -= 1;
+      }
+      if (remove) {
+        mergeCellsEl.removeChild(mc);
+      } else {
+        mc.setAttribute("ref", `${formatCellRef(r0, c0)}:${formatCellRef(r1, c1)}`);
+      }
+    }
+    if (children(mergeCellsEl, "mergeCell").length === 0 && mergeCellsEl.parentNode) {
+      mergeCellsEl.parentNode.removeChild(mergeCellsEl);
+    }
+  }
+
+  insertColumn(sheetIndex, atCol0) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || atCol0 < 0) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const root = doc?.documentElement;
+    const sheetData = child(root, "sheetData");
+    if (!sheetData) return false;
+    for (const rowEl of children(sheetData, "row")) {
+      for (const cEl of children(rowEl, "c")) {
+        const parsed = parseCellRef(attr(cEl, "r"));
+        if (parsed && parsed.col >= atCol0) {
+          cEl.setAttribute("r", formatCellRef(parsed.row, parsed.col + 1));
+        }
+      }
+    }
+    this._shiftSheetCols(doc, atCol0, false);
+    this._shiftSheetMerges(doc, atCol0, false);
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  deleteColumn(sheetIndex, atCol0) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || atCol0 < 0) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const root = doc?.documentElement;
+    const sheetData = child(root, "sheetData");
+    if (!sheetData) return false;
+    for (const rowEl of children(sheetData, "row")) {
+      for (const cEl of [...children(rowEl, "c")]) {
+        const parsed = parseCellRef(attr(cEl, "r"));
+        if (!parsed) continue;
+        if (parsed.col === atCol0) rowEl.removeChild(cEl);
+        else if (parsed.col > atCol0) cEl.setAttribute("r", formatCellRef(parsed.row, parsed.col - 1));
+      }
+    }
+    this._shiftSheetCols(doc, atCol0, true);
+    this._shiftSheetMerges(doc, atCol0, true);
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
   addSheet(name) {
     const wbDoc = this.xmlDocs.get("xl/workbook.xml");
     const relsDoc = this.xmlDocs.get("xl/_rels/workbook.xml.rels");

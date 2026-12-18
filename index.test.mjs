@@ -6,6 +6,7 @@ import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
 import { XlsxWorkbook } from "./editor/ooxml/xlsx-model.mjs";
 import { resolveColorElement } from "./editor/ooxml/colors.mjs";
 import { resolveCssFont } from "./editor/render.mjs";
+import { computeAutoSumFormula } from "./editor/xlsx-ui.mjs";
 import { renderMarkdown } from "./editor/markdown-ui.mjs";
 import { parseXmind } from "./editor/xmind-ui.mjs";
 import { parseExcalidraw } from "./editor/excalidraw-ui.mjs";
@@ -601,6 +602,124 @@ test("v0.3.0: DOCX line spacing, cell alignment, table sizing & XLSX col/row res
   assert.ok(sData.rowHeightsPx.get(0) >= 42 && sData.rowHeightsPx.get(0) <= 46);
   assert.equal(sData.cells.get("0,0").style.align, "center");
   assert.equal(sData.cells.get("0,0").style.valign, "bottom");
+});
+
+test("WPS-style DOCX formatting, indentation and table column edits round-trip", async () => {
+  const zip = new ZipArchive();
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>正文段落</w:t></w:r></w:p>
+    <w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>
+      <w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:sectPr/>
+  </w:body>
+</w:document>`);
+  const doc = await DocxDocument.load(await zip.generateAsync({ type: "uint8array" }), xmlCodec);
+  assert.equal(
+    doc.updateParagraphStyle(0, {
+      fontFamily: "Microsoft YaHei",
+      strike: true,
+      highlight: "#fef08a",
+      indentLeftPx: 48,
+    }),
+    true,
+  );
+  assert.equal(doc.addTableCol(1, 0), true);
+  assert.equal(doc.updateTableCellText(1, 0, 1, "新列"), true);
+  assert.equal(doc.deleteTableCol(1, 1), true);
+
+  const reloaded = await DocxDocument.load(await doc.exportBytes(), xmlCodec);
+  const blocks = reloaded.getBlocks();
+  assert.equal(blocks[0].fontFamily, undefined);
+  const run = blocks[0].runs[0];
+  assert.equal(run.fontFamily, "Microsoft YaHei");
+  assert.equal(run.strike, true);
+  assert.equal(run.highlight, "#fef08a");
+  assert.equal(blocks[0].indentLeftPx, 48);
+  assert.equal(blocks[1].colWidthsPx.length, 2);
+  assert.equal(blocks[1].rows[0].cells.length, 2);
+  assert.equal(blocks[1].rows[0].cells[0].plainText, "A1");
+  assert.equal(blocks[1].rows[0].cells[1].plainText, "B1");
+});
+
+test("WPS-style Excel AutoSum picks contiguous numeric ranges above or to the left", () => {
+  const cells = new Map([
+    ["0,1", { raw: "Score", display: "Score" }],
+    ["1,1", { raw: "80", display: "80" }],
+    ["2,1", { raw: "95", display: "95" }],
+    ["3,0", { raw: "10", display: "10" }],
+    ["3,1", { raw: "20", display: "20" }],
+    ["4,1", { raw: "=SUM(B2:B3)", display: "175" }],
+    ["5,1", { raw: "note", display: "note" }],
+    ["5,0", { raw: "10", display: "10" }],
+  ]);
+  const data = { cells };
+  assert.equal(computeAutoSumFormula(data, 3, 1), "=SUM(B2:B3)");
+  assert.equal(computeAutoSumFormula(data, 4, 1), "=SUM(B2:B4)");
+  assert.equal(computeAutoSumFormula(data, 3, 2), "=SUM(A4:B4)");
+  assert.equal(computeAutoSumFormula(data, 0, 1), null);
+  assert.equal(computeAutoSumFormula(data, 6, 1), null);
+  assert.equal(computeAutoSumFormula(null, 0, 0), null);
+});
+
+test("WPS-style XLSX column insert/delete shifts cells, widths and merges", async () => {
+  const zip = new ZipArchive();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`);
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols><col min="1" max="1" width="20" customWidth="1"/></cols>
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>A</t></is></c><c r="B1" t="inlineStr"><is><t>B</t></is></c><c r="C1" t="inlineStr"><is><t>C</t></is></c></row>
+  </sheetData>
+  <mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>
+</worksheet>`);
+  const wb = await XlsxWorkbook.load(await zip.generateAsync({ type: "uint8array" }), xmlCodec);
+  assert.equal(wb.insertColumn(0, 0), true);
+  let data = wb.getSheetData(0);
+  assert.equal(data.cells.get("0,0"), undefined);
+  assert.equal(data.cells.get("0,1").display, "A");
+  assert.equal(data.cells.get("0,2").display, "B");
+  assert.equal(data.cells.get("0,3").display, "C");
+  assert.ok(data.colWidthsPx.get(1) >= 155 && data.colWidthsPx.get(1) <= 165);
+  assert.deepEqual(data.merges[0], { r0: 0, c0: 1, r1: 0, c1: 2 });
+
+  assert.equal(wb.deleteColumn(0, 0), true);
+  data = wb.getSheetData(0);
+  assert.equal(data.cells.get("0,0").display, "A");
+  assert.equal(data.cells.get("0,1").display, "B");
+  assert.equal(data.cells.get("0,2").display, "C");
+  assert.ok(data.colWidthsPx.get(0) >= 155 && data.colWidthsPx.get(0) <= 165);
+  assert.deepEqual(data.merges[0], { r0: 0, c0: 0, r1: 0, c1: 1 });
+
+  assert.equal(wb.insertColumn(0, 1), true);
+  data = wb.getSheetData(0);
+  assert.equal(data.cells.get("0,1"), undefined);
+  assert.equal(data.cells.get("0,2").display, "B");
+  assert.equal(wb.deleteColumn(0, 1), true);
+  data = wb.getSheetData(0);
+  assert.equal(data.cells.get("0,1").display, "B");
+
+  const reloaded = await XlsxWorkbook.load(await wb.exportBytes(), xmlCodec);
+  const rd = reloaded.getSheetData(0);
+  assert.equal(rd.cells.get("0,0").display, "A");
+  assert.equal(rd.cells.get("0,1").display, "B");
+  assert.equal(rd.cells.get("0,2").display, "C");
+  assert.deepEqual(rd.merges[0], { r0: 0, c0: 0, r1: 0, c1: 1 });
 });
 
 test("Markdown renderer escapes HTML, blocks javascript URLs and renders common blocks", () => {

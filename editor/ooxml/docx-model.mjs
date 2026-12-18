@@ -43,6 +43,9 @@ const HIGHLIGHT_COLORS = Object.freeze({
   lightGray: "#e5e7eb",
   black: "#111827",
 });
+const HIGHLIGHT_NAMES = Object.fromEntries(
+  Object.entries(HIGHLIGHT_COLORS).map(([name, hex]) => [hex.toLowerCase(), name]),
+);
 
 function wAttr(el, name) {
   return attr(el, `w:${name}`) ?? attr(el, name);
@@ -478,10 +481,23 @@ export class DocxDocument {
       spc.setAttribute("w:lineRule", "auto");
     }
 
+    if (Number.isFinite(patch.indentLeftPx)) {
+      removeChildren(pPr, ["ind"]);
+      const indentPx = Math.max(0, Math.min(720, patch.indentLeftPx));
+      if (indentPx > 0) {
+        const ind = createEl(doc, NS_W, "w:ind");
+        ind.setAttribute("w:left", String(Math.round(indentPx * 15)));
+        pPr.appendChild(ind);
+      }
+    }
+
     const hasRunPatch =
       typeof patch.bold === "boolean" ||
       typeof patch.italic === "boolean" ||
       typeof patch.underline === "boolean" ||
+      typeof patch.strike === "boolean" ||
+      typeof patch.fontFamily === "string" ||
+      patch.highlight !== undefined ||
       Number.isFinite(patch.fontSizePt) ||
       Boolean(patch.color);
 
@@ -509,6 +525,34 @@ export class DocxDocument {
           const u = createEl(doc, NS_W, "w:u");
           u.setAttribute("w:val", patch.underline ? "single" : "none");
           rPr.appendChild(u);
+        }
+        if (typeof patch.strike === "boolean") {
+          removeChildren(rPr, ["strike"]);
+          const strike = createEl(doc, NS_W, "w:strike");
+          strike.setAttribute("w:val", patch.strike ? "1" : "0");
+          rPr.appendChild(strike);
+        }
+        if (typeof patch.fontFamily === "string") {
+          removeChildren(rPr, ["rFonts"]);
+          const family = patch.fontFamily.trim();
+          if (family) {
+            const rFonts = createEl(doc, NS_W, "w:rFonts");
+            rFonts.setAttribute("w:ascii", family);
+            rFonts.setAttribute("w:hAnsi", family);
+            rFonts.setAttribute("w:eastAsia", family);
+            rFonts.setAttribute("w:cs", family);
+            rPr.appendChild(rFonts);
+          }
+        }
+        if (patch.highlight !== undefined) {
+          removeChildren(rPr, ["highlight"]);
+          const raw = patch.highlight == null ? "" : String(patch.highlight).trim();
+          const name = HIGHLIGHT_NAMES[raw.toLowerCase()] || raw.toLowerCase();
+          if (HIGHLIGHT_COLORS[name]) {
+            const hl = createEl(doc, NS_W, "w:highlight");
+            hl.setAttribute("w:val", name);
+            rPr.appendChild(hl);
+          }
         }
         if (Number.isFinite(patch.fontSizePt)) {
           removeChildren(rPr, ["sz", "szCs"]);
@@ -690,6 +734,62 @@ export class DocxDocument {
     const rows = children(tbl, "tr");
     if (rows.length <= 1) return false;
     tbl.removeChild(rows[rows.length - 1]);
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  addTableCol(blockIndex, afterColIndex = -1) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!doc || !tbl || localName(tbl) !== "tbl") return false;
+    const rows = children(tbl, "tr");
+    if (!rows.length) return false;
+    const firstCells = children(rows[0], "tc");
+    if (!firstCells.length) return false;
+    const insertAt =
+      afterColIndex >= 0 ? Math.min(firstCells.length, afterColIndex + 1) : firstCells.length;
+
+    for (const tr of rows) {
+      const cells = children(tr, "tc");
+      if (!cells.length) continue;
+      const template = cells[Math.min(insertAt - 1, cells.length - 1)] || cells[cells.length - 1];
+      const clone = template.cloneNode(true);
+      for (const p of children(clone, "p")) applyTextToWordParagraph(doc, p, "");
+      const ref = cells[insertAt] || null;
+      if (ref) tr.insertBefore(clone, ref);
+      else tr.appendChild(clone);
+    }
+
+    const tblGrid = child(tbl, "tblGrid");
+    if (tblGrid) {
+      const gridCols = children(tblGrid, "gridCol");
+      const template = gridCols[Math.min(insertAt - 1, gridCols.length - 1)] || null;
+      const gridCol = template ? template.cloneNode(true) : createEl(doc, NS_W, "gridCol");
+      if (!template) gridCol.setAttribute("w:w", "2000");
+      const ref = gridCols[insertAt] || null;
+      if (ref) tblGrid.insertBefore(gridCol, ref);
+      else tblGrid.appendChild(gridCol);
+    }
+
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  deleteTableCol(blockIndex, colIndex = -1) {
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!tbl || localName(tbl) !== "tbl") return false;
+    const rows = children(tbl, "tr");
+    if (!rows.length) return false;
+    const firstCells = children(rows[0], "tc");
+    if (firstCells.length <= 1) return false;
+    const target = colIndex >= 0 && colIndex < firstCells.length ? colIndex : firstCells.length - 1;
+    for (const tr of rows) {
+      const cells = children(tr, "tc");
+      if (cells[target]) tr.removeChild(cells[target]);
+    }
+    const tblGrid = child(tbl, "tblGrid");
+    const gridCols = tblGrid ? children(tblGrid, "gridCol") : [];
+    if (tblGrid && gridCols[target]) tblGrid.removeChild(gridCols[target]);
     this.dirtyParts.add("word/document.xml");
     return true;
   }

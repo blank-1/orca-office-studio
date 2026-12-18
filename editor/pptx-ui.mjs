@@ -79,12 +79,6 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
           <button data-act="rail" class="btn active" title="幻灯片列表">列表</button>
         </div>
         <div class="divider"></div>
-        <div class="toolbar-group">
-          <button data-act="zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
-          <button data-act="zoom-fit" class="btn btn-icon icon-btn" title="适应">${ICONS.fit}</button>
-          <button data-act="zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
-        </div>
-        <div class="divider"></div>
         <button data-act="present" class="btn" title="演示模式 (F5)">演示</button>
         <button data-act="save" class="btn btn-primary" title="保存 (Ctrl+S)">保存</button>
       </header>
@@ -236,6 +230,17 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
         </section>
       </div>
 
+      <footer class="editor-statusbar pptx-statusbar">
+        <span class="meta-text">${readOnly ? "只读" : "编辑模式"}</span>
+        <span class="spacer"></span>
+        <span data-role="zoom-pct" class="meta-text">100%</span>
+        <div class="toolbar-group">
+          <button data-act="zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
+          <button data-act="zoom-fit" class="btn btn-icon icon-btn" title="适应">${ICONS.fit}</button>
+          <button data-act="zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
+        </div>
+      </footer>
+
       <div class="present-hud">
         <button data-act="present-prev" class="btn btn-icon">‹</button>
         <span data-role="present-counter">1 / 1</span>
@@ -267,6 +272,7 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
   const notesPanelEl = qRole("notes-panel");
   const notesTextareaEl = qRole("notes-textarea");
   const presentCounterEl = qRole("present-counter");
+  const zoomPctEl = qRole("zoom-pct");
   const shapePickerEl = qRole("shape-picker");
   const imageInputEl = qRole("image-input");
   const slideBgInputEl = qRole("slide-bg");
@@ -475,9 +481,12 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
   }
 
   function computeScale(w, h) {
+    const cw = canvasViewportEl.clientWidth;
+    const ch = canvasViewportEl.clientHeight;
+    if (!cw || !ch) return st.currentScale || 1;
     const pad = st.presenting ? 24 : 48;
-    const availW = Math.max(200, canvasViewportEl.clientWidth - pad);
-    const availH = Math.max(150, canvasViewportEl.clientHeight - pad);
+    const availW = Math.max(200, cw - pad);
+    const availH = Math.max(150, ch - pad);
     const fit = Math.min(availW / w, availH / h);
     if (st.zoomMode === "fit" || st.presenting) return Math.max(0.15, Math.min(st.presenting ? 4 : 2.5, fit));
     return Math.max(0.2, Math.min(3, st.zoom));
@@ -492,6 +501,7 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
     slideStageEl.style.height = `${Math.round(h * scale)}px`;
     const surf = slideStageEl.querySelector(".pptx-slide-surface");
     if (surf) surf.style.transform = `scale(${scale})`;
+    zoomPctEl.textContent = `${Math.round(scale * 100)}%`;
   }
 
   function activeSearchHighlights() {
@@ -1459,8 +1469,11 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
         })
       : null;
   ro?.observe(canvasViewportEl);
+  const onWindowResize = () => applyScale();
+  window.addEventListener("resize", onWindowResize);
 
   renderAll();
+  requestAnimationFrame(applyScale);
 
   return {
     kind: "pptx",
@@ -1468,12 +1481,14 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
     setSaveState,
     commitPendingEdits: () => closeInlineEditor(true),
     exportBytes: () => deck.exportBytes(),
+    relayout: applyScale,
     dispose: () => {
       closeInlineEditor(false);
       clearGuidesAndMarquee();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("resize", onWindowResize);
       cancelAnimationFrame(scaleFrame);
       ro?.disconnect();
       deck.dispose();

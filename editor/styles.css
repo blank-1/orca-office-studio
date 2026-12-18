@@ -1664,3 +1664,181 @@ textarea.editor-modal-field {
   background: var(--primary);
   color: var(--primary-fg);
 }
+
+/* WPS-style status bars and legacy compatibility strip */
+.editor-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  color: var(--muted-fg);
+  font-size: 11px;
+  user-select: none;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.editor-statusbar .toolbar-group {
+  gap: 2px;
+}
+
+.editor-statusbar .btn {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.editor-statusbar .btn-icon {
+  width: 22px;
+}
+
+.editor-root.presenting .editor-statusbar {
+  display: none !important;
+}
+
+.docx-font-select {
+  max-width: 112px;
+}
+
+.docx-highlight-select {
+  max-width: 88px;
+}
+
+.sheet-tabs-bar .status-ref,
+.status-ref {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.legacy-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-height: 30px;
+  padding: 3px 10px;
+  flex: 0 0 auto;
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.28);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow-x: visible;
+  user-select: none;
+}
+
+.legacy-bar .spacer {
+  flex: 1 1 20px;
+}
+
+.legacy-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: #d97706;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.legacy-summary {
+  color: var(--fg);
+}
+
+.legacy-ext {
+  color: #b45309;
+  font-weight: 700;
+}
+
+html.dark .legacy-ext {
+  color: #fbbf24;
+}
+
+.legacy-engine {
+  color: var(--muted-fg);
+}
+
+.legacy-engine b {
+  margin-left: 4px;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.legacy-save-as {
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.legacy-save-as svg {
+  width: 14px;
+  height: 14px;
+}
+
+.legacy-save-as[hidden],
+.legacy-notice[hidden] {
+  display: none;
+}
+
+.legacy-notice {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  color: #15803d;
+  font-size: 11px;
+}
+
+.legacy-notice.error {
+  color: var(--danger);
+}
+
+.pptx-root .canvas-viewport {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+
+.pptx-root .slide-stage {
+  margin: auto;
+}
+
+.docx-root .doc-viewport {
+  align-items: flex-start;
+  justify-content: center;
+}
+
+/* Keep every Office ribbon command reachable: wrap whole groups on narrow frames. */
+.docx-root .toolbar,
+.xlsx-root .toolbar,
+.pptx-root .toolbar {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 4px;
+}
+
+.docx-root .toolbar .spacer,
+.xlsx-root .toolbar .spacer,
+.pptx-root .toolbar .spacer {
+  flex: 1 1 16px;
+}
+
+.docx-root .toolbar-sub,
+.pptx-root .toolbar-sub {
+  height: auto;
+}

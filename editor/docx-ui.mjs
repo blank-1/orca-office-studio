@@ -31,6 +31,16 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
             <option value="2">标题 2</option>
             <option value="3">标题 3</option>
           </select>
+          <select data-role="font-family" class="select-ctrl docx-font-select" title="字体">
+            <option value="">默认字体</option>
+            <option value="SimSun">宋体</option>
+            <option value="SimHei">黑体</option>
+            <option value="Microsoft YaHei">微软雅黑</option>
+            <option value="FangSong">仿宋</option>
+            <option value="KaiTi">楷体</option>
+            <option value="Arial">Arial</option>
+            <option value="Times New Roman">Times New Roman</option>
+          </select>
           <input data-role="font-size" class="size-input" type="number" min="7" max="72" step="1" value="11" title="字号(pt)" />
           <select data-role="line-height" class="select-ctrl" title="行距">
             <option value="">行距</option>
@@ -47,13 +57,24 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <button data-act="bold" class="btn btn-icon" title="加粗"><b>B</b></button>
           <button data-act="italic" class="btn btn-icon" title="斜体"><i>I</i></button>
           <button data-act="underline" class="btn btn-icon" title="下划线"><u>U</u></button>
+          <button data-act="strike" class="btn btn-icon" title="删除线"><s>S</s></button>
           <label class="color-chip color-chip-icon" title="文字颜色"><span class="color-glyph" aria-hidden="true">A</span><input data-role="color-text" type="color" value="#1c1c1e" /></label>
+          <select data-role="highlight" class="select-ctrl docx-highlight-select" title="文本高亮">
+            <option value="">无高亮</option>
+            <option value="#fef08a">黄色</option>
+            <option value="#bbf7d0">绿色</option>
+            <option value="#a5f3fc">青色</option>
+            <option value="#bfdbfe">蓝色</option>
+            <option value="#fecaca">红色</option>
+          </select>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
           <button data-act="align-l" class="btn btn-icon icon-btn" title="水平左对齐">${ICONS.alignLeft}</button>
           <button data-act="align-c" class="btn btn-icon icon-btn" title="水平居中">${ICONS.alignCenter}</button>
           <button data-act="align-r" class="btn btn-icon icon-btn" title="水平右对齐">${ICONS.alignRight}</button>
+          <button data-act="indent-dec" class="btn btn-icon icon-btn" title="减少缩进">${ICONS.indentDec}</button>
+          <button data-act="indent-inc" class="btn btn-icon icon-btn" title="增加缩进">${ICONS.indentInc}</button>
           <button data-act="valign-t" class="btn btn-icon icon-btn" title="单元格顶对齐" hidden>${ICONS.valignTop}</button>
           <button data-act="valign-c" class="btn btn-icon icon-btn" title="单元格垂直居中" hidden>${ICONS.valignMiddle}</button>
           <button data-act="valign-b" class="btn btn-icon icon-btn" title="单元格底对齐" hidden>${ICONS.valignBottom}</button>
@@ -68,15 +89,14 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           </span>
           <button data-act="tbl-add-row" class="btn btn-icon icon-btn" title="插入行" hidden>${ICONS.insertRow}</button>
           <button data-act="tbl-del-row" class="btn btn-icon icon-btn" title="删除行" hidden>${ICONS.deleteRow}</button>
+          <button data-act="tbl-add-col" class="btn btn-icon icon-btn" title="插入列" hidden>${ICONS.insertCol}</button>
+          <button data-act="tbl-del-col" class="btn btn-icon icon-btn" title="删除列" hidden>${ICONS.deleteCol}</button>
           <button data-act="del-block" class="btn btn-icon icon-btn btn-danger" title="删除当前块">${ICONS.trash}</button>
         </div>
         <span class="spacer"></span>
         <div class="toolbar-group">
           <button data-act="find" class="btn btn-icon icon-btn" title="查找 (Ctrl+F)">${ICONS.find}</button>
           <button data-act="outline" class="btn btn-icon icon-btn active" title="切换目录">${ICONS.outline}</button>
-          <button data-act="zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
-          <button data-act="zoom-reset" class="btn" title="重置缩放">100%</button>
-          <button data-act="zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
         </div>
         <div class="divider"></div>
         <button data-act="save" class="btn btn-primary" title="保存 (Ctrl+S)">保存</button>
@@ -100,6 +120,15 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <article data-role="doc-page" class="docx-page"></article>
         </main>
       </div>
+      <footer class="editor-statusbar docx-statusbar">
+        <span data-role="word-count" class="meta-text">0 字符</span>
+        <span class="spacer"></span>
+        <div class="toolbar-group">
+          <button data-act="zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
+          <button data-act="zoom-reset" class="btn" title="重置缩放">100%</button>
+          <button data-act="zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
+        </div>
+      </footer>
     </div>
   `;
 
@@ -110,9 +139,12 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const metaEl = qRole("meta");
   const savePillEl = qRole("save-pill");
   const headingSelectEl = qRole("heading-select");
+  const fontFamilyEl = qRole("font-family");
   const fontSizeEl = qRole("font-size");
   const lineHeightEl = qRole("line-height");
   const colorTextEl = qRole("color-text");
+  const highlightEl = qRole("highlight");
+  const wordCountEl = qRole("word-count");
   const tblSizeWrapEl = qRole("tbl-size-wrap");
   const tblColWEl = qRole("tbl-col-w");
   const tblRowHEl = qRole("tbl-row-h");
@@ -241,6 +273,17 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     if (st.selectedBlock >= blocks.length) st.selectedBlock = Math.max(0, blocks.length - 1);
     metaEl.textContent =
       blocks.length === 1 ? t("1 个块", "1 block") : t(`${blocks.length} 个块`, `${blocks.length} blocks`);
+    let charCount = 0;
+    for (const block of blocks) {
+      if (block.kind === "paragraph") {
+        charCount += [...block.plainText.replace(/\s/g, "")].length;
+      } else {
+        for (const row of block.rows) {
+          for (const cell of row.cells) charCount += [...cell.plainText.replace(/\s/g, "")].length;
+        }
+      }
+    }
+    wordCountEl.textContent = t(`${charCount} 字符`, `${charCount} chars`);
     qAct("undo").disabled = readOnly || st.undoStack.length === 0;
     qAct("redo").disabled = readOnly || st.redoStack.length === 0;
     qAct("save").disabled = readOnly;
@@ -254,23 +297,34 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     const hasCell = isTbl && st.selectedCell && st.selectedCell.blockIndex === selBlock.blockIndex;
     qAct("tbl-add-row").hidden = !isTbl;
     qAct("tbl-del-row").hidden = !isTbl;
+    qAct("tbl-add-col").hidden = !isTbl;
+    qAct("tbl-del-col").hidden = !isTbl;
+    qAct("tbl-add-col").disabled = readOnly;
+    qAct("tbl-del-col").disabled = readOnly || !isTbl || (selBlock.rows?.[0]?.cells?.length || 0) <= 1;
     tblSizeWrapEl.hidden = !hasCell;
     for (const a of ["valign-t", "valign-c", "valign-b"]) qAct(a).hidden = !hasCell;
     headingSelectEl.disabled = readOnly || !isPara;
+    fontFamilyEl.disabled = readOnly || !isPara;
     fontSizeEl.disabled = readOnly || !isPara;
     colorTextEl.disabled = readOnly || !isPara;
+    highlightEl.disabled = readOnly || !isPara;
     lineHeightEl.disabled = readOnly || !(isPara || hasCell);
-    for (const a of ["bold", "italic", "underline"]) qAct(a).disabled = readOnly || !isPara;
+    for (const a of ["bold", "italic", "underline", "strike", "indent-dec", "indent-inc"]) {
+      qAct(a).disabled = readOnly || !isPara;
+    }
     for (const a of ["align-l", "align-c", "align-r"]) qAct(a).disabled = readOnly || !(isPara || hasCell);
     if (isPara) {
       headingSelectEl.value = String(Math.min(3, selBlock.headingLevel || 0));
-      const firstRun = selBlock.runs[0];
-      fontSizeEl.value = String(Math.round(firstRun?.fontSizePt || 11));
+      const firstRun = selBlock.runs[0] || {};
+      fontFamilyEl.value = firstRun.fontFamily || "";
+      fontSizeEl.value = String(Math.round(firstRun.fontSizePt || 11));
       lineHeightEl.value = selBlock.lineHeight ? String(Number(selBlock.lineHeight.toFixed(2))) : "";
-      qAct("bold").classList.toggle("active", Boolean(firstRun?.bold));
-      qAct("italic").classList.toggle("active", Boolean(firstRun?.italic));
-      qAct("underline").classList.toggle("active", Boolean(firstRun?.underline));
-      if (firstRun?.color && /^#[0-9a-fA-F]{6}$/.test(firstRun.color)) colorTextEl.value = firstRun.color;
+      qAct("bold").classList.toggle("active", Boolean(firstRun.bold));
+      qAct("italic").classList.toggle("active", Boolean(firstRun.italic));
+      qAct("underline").classList.toggle("active", Boolean(firstRun.underline));
+      qAct("strike").classList.toggle("active", Boolean(firstRun.strike));
+      highlightEl.value = firstRun.highlight || "";
+      if (firstRun.color && /^#[0-9a-fA-F]{6}$/.test(firstRun.color)) colorTextEl.value = firstRun.color;
     } else if (hasCell) {
       const c = selBlock.rows[st.selectedCell.row]?.cells[st.selectedCell.col];
       lineHeightEl.value = c?.lineHeight ? String(Number(c.lineHeight.toFixed(2))) : "";
@@ -402,6 +456,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   qAct("redo").addEventListener("click", redo);
   qAct("save").addEventListener("click", () => { closeActiveEditor(true); onSaveRequest(); });
   headingSelectEl.addEventListener("change", () => patchParaOrCell({ headingLevel: Number(headingSelectEl.value) }));
+  fontFamilyEl.addEventListener("change", () => patchParaOrCell({ fontFamily: fontFamilyEl.value }));
   fontSizeEl.addEventListener("change", () => { if (Number.isFinite(Number(fontSizeEl.value))) patchParaOrCell({ fontSizePt: Number(fontSizeEl.value) }); });
   lineHeightEl.addEventListener("change", () => {
     const v = Number(lineHeightEl.value);
@@ -410,6 +465,18 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   qAct("bold").addEventListener("click", () => patchParaOrCell({ bold: !qAct("bold").classList.contains("active") }));
   qAct("italic").addEventListener("click", () => patchParaOrCell({ italic: !qAct("italic").classList.contains("active") }));
   qAct("underline").addEventListener("click", () => patchParaOrCell({ underline: !qAct("underline").classList.contains("active") }));
+  qAct("strike").addEventListener("click", () => patchParaOrCell({ strike: !qAct("strike").classList.contains("active") }));
+  highlightEl.addEventListener("change", () => patchParaOrCell({ highlight: highlightEl.value || null }));
+  qAct("indent-dec").addEventListener("click", () => {
+    const block = docModel.getBlocks()[st.selectedBlock];
+    if (block?.kind !== "paragraph") return;
+    patchParaOrCell({ indentLeftPx: Math.max(0, (block.indentLeftPx || 0) - 24) });
+  });
+  qAct("indent-inc").addEventListener("click", () => {
+    const block = docModel.getBlocks()[st.selectedBlock];
+    if (block?.kind !== "paragraph") return;
+    patchParaOrCell({ indentLeftPx: Math.min(720, (block.indentLeftPx || 0) + 24) });
+  });
   qAct("align-l").addEventListener("click", () => patchParaOrCell({ align: "left" }));
   qAct("align-c").addEventListener("click", () => patchParaOrCell({ align: "center" }));
   qAct("align-r").addEventListener("click", () => patchParaOrCell({ align: "right" }));
@@ -438,6 +505,18 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   });
   qAct("tbl-add-row").addEventListener("click", () => mutate(() => docModel.addTableRow(st.selectedBlock)));
   qAct("tbl-del-row").addEventListener("click", () => mutate(() => docModel.deleteTableRow(st.selectedBlock)));
+  qAct("tbl-add-col").addEventListener("click", () => {
+    mutate(() => docModel.addTableCol(st.selectedBlock, st.selectedCell?.col ?? -1));
+  });
+  qAct("tbl-del-col").addEventListener("click", () => {
+    const col = st.selectedCell?.col ?? -1;
+    if (mutate(() => docModel.deleteTableCol(st.selectedBlock, col)) && st.selectedCell) {
+      const nextCount =
+        docModel.getBlocks()[st.selectedBlock]?.rows?.[0]?.cells?.length || 1;
+      st.selectedCell.col = Math.max(0, Math.min(st.selectedCell.col, nextCount - 1));
+      render();
+    }
+  });
   qAct("del-block").addEventListener("click", () => mutate(() => docModel.deleteBlock(st.selectedBlock)));
 
   qAct("outline").addEventListener("click", () => {

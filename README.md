@@ -5,7 +5,7 @@
 主要能力：
 
 - Office OOXML（PowerPoint / Word / Excel，含模板与宏变体）离线查看与编辑，保留原始 XML 与未修改内容
-- 旧版 Office（`.doc` / `.dot` / `.xls` / `.xlt` / `.ppt` / `.pps` / `.pot`）通过本机 Office/WPS 或 LibreOffice 自动转换后编辑并写回原格式
+- 旧版 Office（`.doc` / `.dot` / `.xls` / `.xlt` / `.ppt` / `.pps` / `.pot`）通过本机 Office/WPS 或 LibreOffice 自动转换后编辑并写回原格式；界面提供 WPS 风格兼容模式栏、转换引擎信息与“另存为新版”副本
 - XMind 轻量编辑、主题搜索、复制主题/画布与 Markdown 导出
 - Markdown 实时预览、查找替换与快捷排版
 - Excalidraw 只读查看（完整编辑可使用 Orca 的 Excalidraw 插件）
@@ -30,24 +30,29 @@
 - 插入：文本框、10 种预设形状、连接线、3×3 表格（增删行列）、本地图片嵌入。
 - 格式：字体、字号、粗体/斜体/下划线/删除线、项目符号、水平/垂直对齐、文字/填充/线条颜色、填充透明度、线宽与虚线、旋转、层级、幻灯片居中、背景色。
 - 幻灯片：缩略图栏（新增/排序/复制/隐藏/删除）、演讲者备注、查找（`Ctrl+F`）、演示（`F5`）、撤销/重做（`Ctrl+Z`）。
+- 画布与状态栏：WPS 风格底部状态栏显示编辑模式与缩放百分比，缩放控件集中在右下角；画布使用安全居中，窗口较窄或滚动溢出时不会裁掉幻灯片左上角，打开后自动按可用区域适应缩放。
 - 图片资源使用 Blob URL 缓存，图片密集的演示文稿仍保持流畅。
 
 ### Word（`.docx` / `.docm` / `.dotx` / `.dotm`）
 - 标题大纲侧栏、`word/styles.xml` 样式继承、嵌入图片与表格。
-- 双击段落或表格单元格进行行内编辑；切换正文/标题 1–3、字号、粗体/斜体/下划线、文字颜色、水平与垂直对齐、行距。
-- 插入/删除段落，插入表格，增删表格行，调整列宽与行高。
+- 双击段落或表格单元格进行行内编辑；切换正文/标题 1–3、字体（宋体/黑体/微软雅黑/仿宋/楷体/Arial/Times New Roman）、字号、粗体/斜体/下划线/删除线、文本高亮、文字颜色、水平与垂直对齐、行距、左右缩进。
+- 插入/删除段落，插入表格，增删表格行与表格列，调整列宽与行高。
+- WPS 风格底部状态栏显示字符数（不含空白）及缩放控件（缩小 / 100% / 放大），顶部工具栏更紧凑。
 - 查找文档文本与表格内容（`Ctrl+F`），撤销/重做。
 
 ### Excel（`.xlsx` / `.xlsm` / `.xltx` / `.xltm`）
-- 多工作表标签：切换、新增、双击重命名、删除。
-- 单元格内容：文本、数字、布尔值、公式（`=SUM(...)`、`=AVERAGE(...)`、`=MIN(...)`、`=MAX(...)`、`=COUNT(...)` 及四则运算），实时计算并显示结果。
+- 多工作表标签：切换、新增、双击或按钮重命名、删除。
+- 单元格内容：文本、数字、布尔值、公式（`=SUM(...)`、`=AVERAGE(...)`、`=MIN(...)`、`=MAX(...)`、`=COUNT(...)` 及四则运算），实时计算并显示结果；选中单元格后直接键入字符即可替换内容，`F2` 进入行内编辑。
 - 单元格格式：粗体、斜体、下划线、字号、文字颜色、填充颜色与清除填充，水平/垂直对齐。
-- 结构操作：在选中行上方插入行、删除当前行、清空单元格，调整列宽与行高。
+- 结构操作：在选中行上方插入行、删除当前行、插入/删除当前列、清空单元格，调整列宽与行高；列插入/删除同步移动单元格引用、列宽和合并区域。
+- WPS 风格公式辅助：`Σ` 自动求和（`Alt+=`）对当前单元格上方或左侧的连续数值区域插入 `=SUM(...)`；底部工作表栏显示当前单元格引用。
 - 合并单元格显示、数字格式显示、跨工作表查找（`Ctrl+F`）、撤销/重做与保存。
 
 ### 旧版 Office（`.doc` / `.dot` / `.xls` / `.xlt` / `.ppt` / `.pps` / `.pot`）
 - 打开时由 `trusted-worker` 调用本机转换器转为宏兼容 OOXML（`.docm` / `.xlsm` / `.pptm`），随后复用对应 Office 编辑器完成查看与编辑。
 - 保存时由 worker 将编辑后的 OOXML 转回原旧格式字节，再由 Orca 写回原文件路径；原扩展名保持不变（`.doc`、`.xls`、`.ppt` 等）。
+- WPS 风格兼容模式栏：在工具栏下方显示旧格式类型、保存时自动写回提示、实际转换引擎（Microsoft Office / WPS Office / LibreOffice），并提供“另存为新版”按钮，可将当前编辑内容另存为 `.docm` / `.xlsm` / `.pptm` 副本（通过 Orca `window.orca.files.saveAs`，环境不支持时自动隐藏）。
+- 旧格式直接复用全部 OOXML 编辑能力和 WPS 风格底部状态栏：Word 的字体/高亮/缩进/表格列操作、Excel 的自动求和/直接键入/行列操作、PowerPoint 的底部缩放状态栏和自动适应画布都能在 `.doc` / `.xls` / `.ppt` 上使用。
 - 转换器优先级：本机 LibreOffice（`soffice`）→ Windows Office/WPS COM（Word/Excel/PowerPoint 或 WPS）。
 - 文件内容按 16 KiB 分块通过插件 bridge 传输，单文件上限 128 MiB；转换在 worker 中排队执行，失败时清理临时目录和中间状态。
 - 转换期间禁用宏与交互提示；不弹出 Office 窗口。转换依赖本机已安装的 Office、WPS 或 LibreOffice，未安装时会给出错误提示。
@@ -82,6 +87,9 @@
 | --- | --- | --- |
 | 所有编辑器 | `Ctrl+S` | 交由 Orca 原生保存（`editor.flush`）并同步落盘 |
 | 所有编辑器 | `Ctrl+Z` / `Ctrl+Shift+Z` | 撤销 / 重做（Markdown 使用浏览器原生撤销） |
+| Excel | 直接键入 / `F2` | 替换选中单元格内容 / 进入行内编辑 |
+| Excel | `Alt+=` | 对上方或左侧连续数值自动求和 |
+| 旧版 Office | 兼容模式栏“另存为新版” | 将当前内容另存为 `.docm` / `.xlsm` / `.pptm` 副本 |
 | Markdown | `Ctrl+B` / `Ctrl+I` | 加粗 / 斜体；`Tab` / `Shift+Tab` 缩进；Enter 续写列表 |
 | Markdown | `Ctrl+F` / `Enter` / `Shift+Enter` / `Esc` | 打开查找替换 / 下一个 / 上一个 / 关闭 |
 | XMind | `Tab` / `Enter` / `F2` / `Space` | 子主题 / 同级主题 / 重命名 / 折叠展开 |
@@ -115,6 +123,7 @@ orca plugin update local.office-studio
 
 - `editor/i18n.mjs`：中文 / English 词典；默认跟随 Orca 语言（`zh*` 显示中文，其他显示英文），可在工具栏语言下拉框切换并保存到插件存储。
 - `editor/icons.mjs`：共享 16×16 SVG 图标库，自带 `width/height`、`fill="none"`、`stroke="currentColor"`，所有工具栏与颜色控件统一复用，图标颜色跟随主题。
+- 新增缩进、自动求和等功能图标，以及兼容模式栏、底部状态栏的明暗主题样式；中英文切换覆盖字体名称、状态栏和兼容模式提示。
 - 颜色控件统一使用 `.toolbar-color`，模态框统一使用 `.editor-modal-*`，状态提示统一使用 `.save-pill` / `.meta-text`。
 
 ## 架构与入口
@@ -137,11 +146,13 @@ orca plugin validate . --json
 orca plugin check . --json
 ```
 
-测试覆盖：原生 ZIP 读写（含独立生成的 ZIP 测试样本）、OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、旧格式转换映射与分块传输、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、XMind 搜索/复制子树/Markdown 导出、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
+测试覆盖：原生 ZIP 读写（含独立生成的 ZIP 测试样本）、OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、Word 字体/删除线/高亮/缩进/表格列编辑、Excel 列插入删除（含单元格、列宽、合并区域）、旧格式转换映射与分块传输、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、XMind 搜索/复制子树/Markdown 导出、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
 
 ## 兼容性与限制
 
 - 旧版 Office 支持依赖本机转换器：Windows 可用 Microsoft Office 或 WPS Office，跨平台可安装 LibreOffice（`soffice`）；均不可用时旧格式无法打开。转换由本机办公引擎完成，极复杂文档的往返保真度取决于该引擎。
+- 轻量结构编辑（插入/删除行列等）只调整当前表的单元格与相关结构，不执行跨表公式重写或 Office 级公式重算；保存后由 Office 打开时计算。
+- “另存为新版”保存的是转换后的宏兼容 OOXML 容器（`.docm` / `.xlsm` / `.pptm`），不是纯宏禁用 `.docx` / `.xlsx` / `.pptx`；如需禁用宏格式，可在 Office/WPS 中另存转换。
 - 旧格式编辑期间使用临时 OOXML 文件；文件内容不会上传到网络。转换进程会禁用宏和交互提示，但请仅打开可信来源文档。
 - 原生 ZIP 实现要求运行环境支持 `CompressionStream("deflate-raw")` / `DecompressionStream("deflate-raw")`（Orca 桌面端 Chromium 支持）；不支持 ZIP64 或加密 ZIP 文档。
 - XMind 旧版 `content.xml` / 裸 XML 文件为只读；现代 `content.json` 支持上述轻量编辑。
