@@ -57,13 +57,13 @@ orca plugin install https://gitee.com/blank-1/orca-office-studio.git
 如需从源码目录本地安装：
 
 ```bash
-orca plugin install /path/to/office-studio-i18n
+orca plugin install /path/to/orca-office-studio
 ```
 
 To update an existing installation:
 
 ```bash
-orca plugin update local.pptx-studio
+orca plugin update local.office-studio
 ```
 
 ## 文本格式入口 / Text entry pages

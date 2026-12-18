@@ -7,7 +7,7 @@
       "kind": "storage:own"
     }
   ],
-  "id": "pptx-studio",
+  "id": "office-studio",
   "name": "Office Studio",
   "version": "0.3.0",
   "description": "View and edit PowerPoint (.pptx), Word (.docx), Excel (.xlsx), XMind, Draw.io and Markdown files offline, with PDF and Excalidraw viewers, inside Orca tabs. 支持中文/English 界面切换。",
