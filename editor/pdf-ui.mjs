@@ -66,6 +66,9 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   let visible = new Set();
   let io = null;
   let ro = null;
+  let resizeFrame = 0;
+  let lastViewportWidth = 0;
+  let lastViewportHeight = 0;
 
   function setSaveState(kind, label) {
     if (!savePillEl) return;
@@ -343,7 +346,19 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       for (const slot of slots) void renderSlot(slot);
     }
     if (typeof ResizeObserver === "function") {
-      ro = new ResizeObserver(() => rerender());
+      ro = new ResizeObserver(() => {
+        if (resizeFrame) cancelAnimationFrame(resizeFrame);
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = 0;
+          if (disposed) return;
+          const width = scrollerEl.clientWidth;
+          const height = scrollerEl.clientHeight;
+          if (width === lastViewportWidth && height === lastViewportHeight) return;
+          lastViewportWidth = width;
+          lastViewportHeight = height;
+          rerender();
+        });
+      });
       ro.observe(scrollerEl);
     }
     if (initialPageIndex > 0) {
@@ -362,6 +377,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       dispose: () => {
         disposed = true;
         generation++;
+        cancelAnimationFrame(resizeFrame);
         window.removeEventListener("keydown", onKeyDown);
         try {
           io?.disconnect();

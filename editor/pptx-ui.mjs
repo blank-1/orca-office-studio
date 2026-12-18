@@ -1447,7 +1447,17 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
   };
 
   window.addEventListener("keydown", onKeyDown);
-  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => applyScale()) : null;
+  let scaleFrame = 0;
+  const ro =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+          if (scaleFrame) cancelAnimationFrame(scaleFrame);
+          scaleFrame = requestAnimationFrame(() => {
+            scaleFrame = 0;
+            applyScale();
+          });
+        })
+      : null;
   ro?.observe(canvasViewportEl);
 
   renderAll();
@@ -1464,6 +1474,7 @@ export async function mountPptxEditor(container, { bytes, fileType, readOnly, in
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      cancelAnimationFrame(scaleFrame);
       ro?.disconnect();
       deck.dispose();
     },
