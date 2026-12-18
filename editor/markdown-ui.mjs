@@ -1,0 +1,396 @@
+/**
+ * Markdown viewer / editor with live preview for Orca custom editor frames.
+ * - Plain `.md` text documents: edits are synced as text through `exportText()`.
+ * - Preview is rendered with a small dependency-free renderer (raw HTML is escaped).
+ * - UI strings are translated by i18n.mjs; document text is never translated.
+ */
+
+import { ICONS } from "./icons.mjs";
+import { onLanguageChange, t } from "./i18n.mjs";
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function safeUrl(url) {
+  const raw = String(url || "").trim();
+  if (/^(https?:|mailto:|#|\/|\.\/|\.\.\/)/i.test(raw)) return raw;
+  return "#";
+}
+
+function inlineMarkdown(raw) {
+  const code = [];
+  let s = escapeHtml(raw);
+  s = s.replace(/`([^`\n]+)`/g, (_, body) => {
+    code.push(`<code>${body}</code>`);
+    return `\u0000${code.length - 1}\u0000`;
+  });
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, alt) => {
+    return `<span class="md-image">[${t("图片", "image")}${alt ? `: ${alt}` : ""}]</span>`;
+  });
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, label, url) => {
+    const href = safeUrl(url);
+    const external = /^https?:/i.test(href);
+    return `<a href="${escapeHtml(href)}"${external ? ' target="_blank" rel="noreferrer"' : ""}>${label}</a>`;
+  });
+  s = s
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
+    .replace(/(^|[^*])\*([^*\s][^*\n]*?)\*/g, "$1<em>$2</em>")
+    .replace(/(^|[^_\w])_([^_\s][^_\n]*?)_/g, "$1<em>$2</em>");
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, index) => code[Number(index)]);
+  return s;
+}
+
+/** Convert Markdown text to safe HTML. Exported for tests. */
+export function renderMarkdown(source) {
+  const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let inCode = false;
+  let codeLines = [];
+  let listType = null;
+  let paragraph = [];
+
+  const closeParagraph = () => {
+    if (!paragraph.length) return;
+    out.push(`<p>${paragraph.map((line) => inlineMarkdown(line)).join("<br>")}</p>`);
+    paragraph = [];
+  };
+  const closeList = () => {
+    if (!listType) return;
+    out.push(`</${listType}>`);
+    listType = null;
+  };
+  const openList = (type) => {
+    closeParagraph();
+    if (listType === type) return;
+    closeList();
+    out.push(`<${type}>`);
+    listType = type;
+  };
+
+  for (const line of lines) {
+    const fence = line.match(/^\s*```(.*)$/);
+    if (fence) {
+      if (inCode) {
+        out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+        codeLines = [];
+        inCode = false;
+      } else {
+        closeParagraph();
+        closeList();
+        inCode = true;
+        codeLines = [];
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+    if (!line.trim()) {
+      closeParagraph();
+      closeList();
+      continue;
+    }
+    const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
+    if (heading) {
+      closeParagraph();
+      closeList();
+      const level = heading[1].length;
+      out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+      continue;
+    }
+    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      closeParagraph();
+      closeList();
+      out.push("<hr>");
+      continue;
+    }
+    const quote = line.match(/^\s*>\s?(.*)$/);
+    if (quote) {
+      closeParagraph();
+      closeList();
+      out.push(`<blockquote>${inlineMarkdown(quote[1])}</blockquote>`);
+      continue;
+    }
+    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (bullet) {
+      openList("ul");
+      const task = bullet[1].match(/^\[([ xX])\]\s+(.*)$/);
+      if (task) {
+        const checked = task[1].toLowerCase() === "x" ? " checked" : "";
+        out.push(`<li class="md-task"><input type="checkbox" disabled${checked}> ${inlineMarkdown(task[2])}</li>`);
+      } else {
+        out.push(`<li>${inlineMarkdown(bullet[1])}</li>`);
+      }
+      continue;
+    }
+    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ordered) {
+      openList("ol");
+      out.push(`<li>${inlineMarkdown(ordered[1])}</li>`);
+      continue;
+    }
+    closeList();
+    paragraph.push(line);
+  }
+  if (inCode) out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+  closeParagraph();
+  closeList();
+  return out.join("\n");
+}
+
+export async function mountMarkdownEditor(
+  container,
+  { text, fileType, readOnly = false, onDirty, onSaveRequest },
+) {
+  let currentText = String(text ?? "");
+
+  container.innerHTML = `
+    <div class="editor-root md-root">
+      <header class="toolbar md-toolbar">
+        <span class="badge badge-md">${String(fileType || "MD").replace(/^\.+/, "").toUpperCase()}</span>
+        <span data-role="md-meta" class="meta-text">0 字符</span>
+        <span data-role="save-pill" class="save-pill" data-state="saved">${readOnly ? "只读" : "已保存"}</span>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-md="bold" class="btn btn-icon" title="加粗 (Ctrl+B)"><b>B</b></button>
+          <button data-md="italic" class="btn btn-icon" title="斜体 (Ctrl+I)"><i>I</i></button>
+          <button data-md="strike" class="btn btn-icon" title="删除线"><s>S</s></button>
+          <button data-md="h1" class="btn btn-icon" title="标题 1">H1</button>
+          <button data-md="h2" class="btn btn-icon" title="标题 2">H2</button>
+          <button data-md="quote" class="btn btn-icon icon-btn" title="引用">${ICONS.mdQuote}</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-md="inline-code" class="btn btn-icon icon-btn" title="行内代码">${ICONS.mdCode}</button>
+          <button data-md="code-block" class="btn btn-icon" title="代码块">{ }</button>
+          <button data-md="ul" class="btn btn-icon icon-btn" title="无序列表">${ICONS.bulletList}</button>
+          <button data-md="ol" class="btn btn-icon icon-btn" title="有序列表">${ICONS.numberList}</button>
+          <button data-md="task" class="btn btn-icon icon-btn" title="任务列表">${ICONS.mdTask}</button>
+          <button data-md="link" class="btn btn-icon icon-btn" title="链接">${ICONS.mdLink}</button>
+        </div>
+        <span class="spacer"></span>
+        <div class="toolbar-group md-view-group">
+          <button data-md-view="split" class="btn btn-icon icon-btn active" title="分栏">${ICONS.mdSplit}</button>
+          <button data-md-view="edit" class="btn btn-icon icon-btn" title="编辑">${ICONS.mdEdit}</button>
+          <button data-md-view="preview" class="btn btn-icon icon-btn" title="预览">${ICONS.mdPreview}</button>
+        </div>
+        <div class="divider"></div>
+        <button data-role="md-save" class="btn btn-primary" title="保存 (Ctrl+S)"${readOnly ? " disabled" : ""}>保存</button>
+      </header>
+      <div class="md-workspace" data-view-mode="split">
+        <section class="md-pane md-edit-pane">
+          <textarea data-role="md-textarea" class="md-textarea" spellcheck="false" placeholder="在此输入 Markdown…"${readOnly ? " readonly" : ""}></textarea>
+        </section>
+        <section class="md-pane md-preview-pane">
+          <article data-role="md-preview" class="md-preview"></article>
+        </section>
+      </div>
+    </div>
+  `;
+
+  const rootEl = container.querySelector(".md-root");
+  const metaEl = rootEl.querySelector('[data-role="md-meta"]');
+  const savePillEl = rootEl.querySelector('[data-role="save-pill"]');
+  const saveBtn = rootEl.querySelector('[data-role="md-save"]');
+  const textareaEl = rootEl.querySelector('[data-role="md-textarea"]');
+  const previewEl = rootEl.querySelector('[data-role="md-preview"]');
+  const workspaceEl = rootEl.querySelector(".md-workspace");
+  const viewButtons = [...rootEl.querySelectorAll("[data-md-view]")];
+  const mdButtons = [...rootEl.querySelectorAll("[data-md]")];
+
+  textareaEl.value = currentText;
+
+  function updateMeta() {
+    const value = textareaEl.value;
+    metaEl.textContent = t(`${value.length} 字符`, `${value.length} chars`);
+  }
+
+  function updatePreview() {
+    previewEl.innerHTML = renderMarkdown(textareaEl.value);
+  }
+
+  let previewFrame = 0;
+  function schedulePreview() {
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => {
+      previewFrame = 0;
+      updatePreview();
+    });
+  }
+
+  function handleInput() {
+    if (readOnly) return;
+    currentText = textareaEl.value;
+    updateMeta();
+    schedulePreview();
+    onDirty?.();
+  }
+
+  function setViewMode(mode) {
+    workspaceEl.dataset.viewMode = mode;
+    for (const btn of viewButtons) {
+      btn.classList.toggle("active", btn.dataset.mdView === mode);
+    }
+  }
+
+  function replaceSelection(before, after = before, placeholder = "") {
+    if (readOnly) return;
+    const start = textareaEl.selectionStart ?? textareaEl.value.length;
+    const end = textareaEl.selectionEnd ?? start;
+    const selected = textareaEl.value.slice(start, end) || placeholder;
+    textareaEl.setRangeText(before + selected + after, start, end, "end");
+    if (!textareaEl.value.slice(start, end)) {
+      const caret = start + before.length + selected.length;
+      textareaEl.setSelectionRange(caret, caret);
+    }
+    textareaEl.focus();
+    handleInput();
+  }
+
+  function prefixLines(prefix) {
+    if (readOnly) return;
+    const value = textareaEl.value;
+    const start = textareaEl.selectionStart ?? 0;
+    const end = textareaEl.selectionEnd ?? start;
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const nextBreak = value.indexOf("\n", end);
+    const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+    const block = value.slice(lineStart, lineEnd);
+    const prefixed = block
+      .split("\n")
+      .map((line) => (line.startsWith(prefix) ? line : prefix + line))
+      .join("\n");
+    textareaEl.setRangeText(prefixed, lineStart, lineEnd, "end");
+    textareaEl.focus();
+    handleInput();
+  }
+
+  function handleFormat(action) {
+    if (readOnly) return;
+    switch (action) {
+      case "bold":
+        replaceSelection("**", "**", t("粗体", "bold"));
+        break;
+      case "italic":
+        replaceSelection("*", "*", t("斜体", "italic"));
+        break;
+      case "strike":
+        replaceSelection("~~", "~~", t("删除线", "strike"));
+        break;
+      case "inline-code":
+        replaceSelection("`", "`", "code");
+        break;
+      case "h1":
+        prefixLines("# ");
+        break;
+      case "h2":
+        prefixLines("## ");
+        break;
+      case "quote":
+        prefixLines("> ");
+        break;
+      case "code-block": {
+        const start = textareaEl.selectionStart ?? 0;
+        const end = textareaEl.selectionEnd ?? start;
+        const selected = textareaEl.value.slice(start, end) || "code";
+        textareaEl.setRangeText("```\n" + selected + "\n```", start, end, "end");
+        textareaEl.focus();
+        handleInput();
+        break;
+      }
+      case "ul":
+        prefixLines("- ");
+        break;
+      case "ol":
+        prefixLines("1. ");
+        break;
+      case "task":
+        prefixLines("- [ ] ");
+        break;
+      case "link": {
+        const start = textareaEl.selectionStart ?? 0;
+        const end = textareaEl.selectionEnd ?? start;
+        const selected = textareaEl.value.slice(start, end) || t("链接文字", "link text");
+        textareaEl.setRangeText(`[${selected}](https://)`, start, end, "end");
+        textareaEl.focus();
+        handleInput();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  for (const btn of mdButtons) {
+    btn.addEventListener("click", () => handleFormat(btn.dataset.md));
+  }
+  for (const btn of viewButtons) {
+    btn.addEventListener("click", () => setViewMode(btn.dataset.mdView));
+  }
+  saveBtn.addEventListener("click", () => onSaveRequest?.());
+  textareaEl.addEventListener("input", handleInput);
+  textareaEl.addEventListener("keydown", (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === "s") {
+      event.preventDefault();
+      if (!readOnly) onSaveRequest?.();
+      return;
+    }
+    if (!mod || readOnly) return;
+    if (key === "b") {
+      event.preventDefault();
+      handleFormat("bold");
+    } else if (key === "i") {
+      event.preventDefault();
+      handleFormat("italic");
+    }
+  });
+  previewEl.addEventListener("click", (event) => {
+    const anchor = event.target?.closest?.("a[href]");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href") || "";
+    if (/^https?:/i.test(href) && window.orca?.shell?.openExternal) {
+      event.preventDefault();
+      void window.orca.shell.openExternal(href).catch(() => {});
+    }
+  });
+
+  function setSaveState(kind, label) {
+    savePillEl.dataset.state = kind;
+    savePillEl.textContent = label;
+  }
+
+  const offLanguage = onLanguageChange(() => {
+    updateMeta();
+    updatePreview();
+  });
+
+  if (readOnly) {
+    for (const btn of mdButtons) btn.disabled = true;
+    saveBtn.disabled = true;
+  }
+  updateMeta();
+  updatePreview();
+
+  return {
+    kind: "markdown",
+    getState: () => ({}),
+    setSaveState,
+    commitPendingEdits: () => {},
+    exportText: async () => textareaEl.value,
+    dispose: () => {
+      if (previewFrame) cancelAnimationFrame(previewFrame);
+      offLanguage();
+      rootEl.remove();
+    },
+  };
+}

@@ -110,6 +110,51 @@ const EN = {
   "0 条": "0 matches",
   "未知": "unknown",
 
+  // Markdown editor
+  "0 字符": "0 chars",
+  "加粗 (Ctrl+B)": "Bold (Ctrl+B)",
+  "斜体 (Ctrl+I)": "Italic (Ctrl+I)",
+  "引用": "Quote",
+  "行内代码": "Inline code",
+  "代码块": "Code block",
+  "无序列表": "Bullet list",
+  "有序列表": "Numbered list",
+  "任务列表": "Task list",
+  "链接": "Link",
+  "分栏": "Split",
+  "编辑": "Edit",
+  "预览": "Preview",
+  "在此输入 Markdown…": "Type Markdown here…",
+  "图片": "image",
+  "链接文字": "link text",
+
+  // PDF viewer
+  "正在加载 PDF…": "Loading PDF…",
+  "上一页": "Previous page",
+  "下一页": "Next page",
+  "页码": "Page number",
+  "适应宽度": "Fit width",
+  "无法打开 PDF 文档。": "Unable to open PDF document.",
+
+  // XMind viewer
+  "0 主题": "0 topics",
+  "适应窗口": "Fit window",
+  "展开全部": "Expand all",
+  "折叠全部": "Collapse all",
+  "正在加载 XMind…": "Loading XMind…",
+  "无法打开 XMind 文件。": "Unable to open XMind file.",
+  "未命名": "Untitled",
+  "未找到思维导图内容": "No mind map content found",
+
+  // Draw.io / Excalidraw viewers
+  "正在加载 Draw.io…": "Loading Draw.io…",
+  "无法打开 Draw.io 文件。": "Unable to open Draw.io file.",
+  "0 图形": "0 shapes",
+  "未找到图形内容": "No diagram content found",
+  "正在加载 Excalidraw…": "Loading Excalidraw…",
+  "无法打开 Excalidraw 文件。": "Unable to open Excalidraw file.",
+  "0 元素": "0 elements",
+
   // Alignment glyphs
   "左": "L",
   "右": "R",
@@ -297,6 +342,10 @@ function translateDynamic(text, target) {
     if ((m = text.match(/^表格单元格（第 (\d+) 行，第 (\d+) 列）$/)))
       return `Table cell (row ${m[1]}, col ${m[2]})`;
     if ((m = text.match(/^(\d+) 条$/))) return `${m[1]} ${m[1] === "1" ? "match" : "matches"}`;
+    if ((m = text.match(/^(\d+) 字符$/))) return `${m[1]} chars`;
+    if ((m = text.match(/^(\d+) 主题$/))) return `${m[1]} ${m[1] === "1" ? "topic" : "topics"}`;
+    if ((m = text.match(/^(\d+) 图形$/))) return `${m[1]} ${m[1] === "1" ? "shape" : "shapes"}`;
+    if ((m = text.match(/^(\d+) 元素$/))) return `${m[1]} ${m[1] === "1" ? "element" : "elements"}`;
   } else {
     if ((m = text.match(/^(\d+) blocks?$/))) return `${m[1]} 个块`;
     if ((m = text.match(/^(\d+) sheets?$/))) return `${m[1]} 个工作表`;
@@ -306,6 +355,10 @@ function translateDynamic(text, target) {
     if ((m = text.match(/^Table cell \(row (\d+), col (\d+)\)$/)))
       return `表格单元格（第 ${m[1]} 行，第 ${m[2]} 列）`;
     if ((m = text.match(/^(\d+) matches?$/))) return `${m[1]} 条`;
+    if ((m = text.match(/^(\d+) chars$/))) return `${m[1]} 字符`;
+    if ((m = text.match(/^(\d+) topics?$/))) return `${m[1]} 主题`;
+    if ((m = text.match(/^(\d+) shapes?$/))) return `${m[1]} 图形`;
+    if ((m = text.match(/^(\d+) elements?$/))) return `${m[1]} 元素`;
   }
   return null;
 }
@@ -330,6 +383,8 @@ function translateText(text, target) {
    "[data-role='sheet-tabs']",
    "[data-role='slide-stage']",
    "[data-role='outline-list'] button",
+   "[data-role='md-preview']",
+   "[data-role='xmind-map']",
    ".thumb-frame",
    "[contenteditable='true']",
  ].join(", ");

@@ -4,9 +4,9 @@
 
 本仓库基于 [crimama/orca-pptx-studio](https://github.com/crimama/orca-pptx-studio) v0.3.0，增加了 **中文 / English 界面切换** 与 **WPS 风格工具栏图标化优化**。界面默认跟随 Orca 语言（`zh` → 中文，其他 → English），也可在工具栏语言下拉框中手动切换，选择会持久化保存。
 
-View and edit PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.potx`), Word (`.docx`, `.docm`), and Excel (`.xlsx`, `.xlsm`) files directly inside Orca tabs with lossless OOXML saving.
+View and edit PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.potx`), Word (`.docx`, `.docm`), and Excel (`.xlsx`, `.xlsm`) files directly inside Orca tabs with lossless OOXML saving. Also includes read-only PDF, XMind, Draw.io and Excalidraw viewers plus a Markdown editor with live preview.
 
-This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar icons** for PPTX, DOCX and XLSX. The UI follows Orca's locale (`zh` → Chinese, otherwise English) and can be switched manually from the language dropdown in the toolbar; the preference is persisted.
+This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar icons**. The UI follows Orca's locale (`zh` → Chinese, otherwise English) and can be switched manually from the language dropdown in the toolbar; the preference is persisted.
 
 ## 本地化说明 / Localization
 
@@ -14,6 +14,20 @@ This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar ico
 - 覆盖 PPTX / DOCX / XLSX 工具栏、保存状态、搜索、备注、提示与默认插入文本。
 - PPTX / DOCX / XLSX 工具栏统一采用 WPS 风格 SVG 图标：撤销/重做、对齐、文字/填充/线条颜色、列宽/行高、插入/删除行列、分布与层级、复制/删除、查找/保存、大纲等。
 - 修复窄宽度下文字竖排/换行问题；仅翻译编辑器 UI，不改写文档正文内容。
+- PDF / XMind / Draw.io / Excalidraw / Markdown 查看与编辑器同样支持中文 / English 即时切换。
+
+## 支持的格式 / Supported formats
+
+| 格式 / Format | 扩展名 / Extensions | 能力 / Capability | 优先级 / Priority |
+| --- | --- | --- | --- |
+| Office | `.pptx .pptm .ppsx .potx .docx .docm .xlsx .xlsm` | 离线编辑、无损保存 / edit & lossless save | default |
+| Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览 / edit + live preview | option |
+| PDF | `.pdf` | 只读阅读（内置 pdf.js，懒加载渲染、翻页、缩放） / read-only viewer | option |
+| XMind | `.xmind` | 只读思维导图（content.json / content.xml / 旧版 XML，缩放、折叠） / read-only mind map | default |
+| Draw.io | `.drawio .dio` | 只读流程图（未压缩与压缩页面、形状/连线/文字，缩放） / read-only diagram | default |
+| Excalidraw | `.excalidraw` | 只读画板（矩形/椭圆/菱形/线/箭头/文本/手绘/图片，缩放） / read-only scene | default |
+
+> Markdown 与 PDF 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图切换中选择本插件；XMind / Draw.io / Excalidraw 为 `default`。
 
 ## Features
 
@@ -62,4 +76,4 @@ orca plugin check . --json
 
 ## License
 
-MIT. Based on [crimama/orca-pptx-studio](https://github.com/crimama/orca-pptx-studio) (MIT). Bundles [JSZip](https://stuk.github.io/jszip/) (MIT).
+MIT. Based on [crimama/orca-pptx-studio](https://github.com/crimama/orca-pptx-studio) (MIT). Bundles [JSZip](https://stuk.github.io/jszip/) (MIT) and [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0, see `editor/vendor/pdfjs/LICENSE`).

@@ -7,6 +7,11 @@
 import { mountPptxEditor } from "./pptx-ui.mjs";
 import { mountDocxEditor } from "./docx-ui.mjs";
 import { mountXlsxEditor } from "./xlsx-ui.mjs";
+import { mountPdfViewer } from "./pdf-ui.mjs";
+import { mountXmindViewer } from "./xmind-ui.mjs";
+import { mountMarkdownEditor } from "./markdown-ui.mjs";
+import { mountDrawioViewer } from "./drawio-ui.mjs";
+import { mountExcalidrawViewer } from "./excalidraw-ui.mjs";
 import { applyI18n, getLang, initI18n, onLanguageChange, setLang, t } from "./i18n.mjs";
 
 const statusViewEl = document.getElementById("status-view");
@@ -23,6 +28,16 @@ const FORMAT_MAP = Object.freeze({
   docm: "docx",
   xlsx: "xlsx",
   xlsm: "xlsx",
+  pdf: "pdf",
+  xmind: "xmind",
+  drawio: "drawio",
+  dio: "drawio",
+  excalidraw: "excalidraw",
+  md: "markdown",
+  mdx: "markdown",
+  markdown: "markdown",
+  mdown: "markdown",
+  mkd: "markdown",
 });
 
 function detectFormat(fileType) {
@@ -40,6 +55,7 @@ const hostState = {
   loadSeq: 0,
   statusState: null,
   saveState: null,
+  contentKind: "bytes",
 };
 
 function setStatus(kind, zh, en) {
@@ -84,10 +100,13 @@ async function flushSync() {
     hostState.dirty = false;
     setEditorSaveState(editor, "saving", "保存中…", "Saving…");
     try {
-      const bytes = await editor.exportBytes();
+      const content =
+        hostState.contentKind === "text"
+          ? { kind: "text", text: await editor.exportText() }
+          : { kind: "bytes", bytes: await editor.exportBytes() };
       await window.orca.document.applyEdit({
         baseVersion: hostState.version,
-        content: { kind: "bytes", bytes },
+        content,
       });
       if (!hostState.dirty) {
         setEditorSaveState(editor, "saved", "已保存", "Saved");
@@ -170,7 +189,17 @@ async function handleDocument(doc) {
   }
 
   const content = doc.content;
-  if (!content || content.kind !== "bytes" || !(content.bytes instanceof ArrayBuffer)) {
+  const isTextKind = kind === "markdown";
+  if (isTextKind) {
+    if (!content || content.kind !== "text" || typeof content.text !== "string") {
+      setStatus(
+        "error",
+        "Orca 未提供该文件的文本内容。",
+        "Orca did not provide the text content for this file.",
+      );
+      return;
+    }
+  } else if (!content || content.kind !== "bytes" || !(content.bytes instanceof ArrayBuffer)) {
     setStatus(
       "error",
       "Orca 未提供该文件的二进制内容。",
@@ -178,6 +207,7 @@ async function handleDocument(doc) {
     );
     return;
   }
+  hostState.contentKind = isTextKind ? "text" : "bytes";
 
   const prevState = hostState.activeEditor?.kind === kind ? hostState.activeEditor.getState() : {};
   if (!hostState.activeEditor) {
@@ -193,21 +223,29 @@ async function handleDocument(doc) {
     tempHost.className = "mode-inner";
 
     const mountOpts = {
-      bytes: content.bytes,
+      bytes: !isTextKind ? content.bytes : undefined,
+      text: isTextKind ? content.text : undefined,
       fileType: doc.fileType,
-      readOnly: hostState.readOnly,
+      readOnly:
+        kind === "pdf" || kind === "xmind" || kind === "drawio" || kind === "excalidraw"
+          ? true
+          : hostState.readOnly,
       initialSlideIndex: prevState.slideIndex || 0,
       initialSheetIndex: prevState.sheetIndex || 0,
+      initialPageIndex: prevState.pageIndex || 0,
       onDirty: scheduleSync,
       onSaveRequest: () => void flushSync(),
     };
 
-    const nextEditor =
-      kind === "pptx"
-        ? await mountPptxEditor(tempHost, mountOpts)
-        : kind === "docx"
-          ? await mountDocxEditor(tempHost, mountOpts)
-          : await mountXlsxEditor(tempHost, mountOpts);
+    let nextEditor;
+    if (kind === "pptx") nextEditor = await mountPptxEditor(tempHost, mountOpts);
+    else if (kind === "docx") nextEditor = await mountDocxEditor(tempHost, mountOpts);
+    else if (kind === "xlsx") nextEditor = await mountXlsxEditor(tempHost, mountOpts);
+    else if (kind === "pdf") nextEditor = await mountPdfViewer(tempHost, mountOpts);
+    else if (kind === "xmind") nextEditor = await mountXmindViewer(tempHost, mountOpts);
+    else if (kind === "drawio") nextEditor = await mountDrawioViewer(tempHost, mountOpts);
+    else if (kind === "excalidraw") nextEditor = await mountExcalidrawViewer(tempHost, mountOpts);
+    else nextEditor = await mountMarkdownEditor(tempHost, mountOpts);
 
     if (seq !== hostState.loadSeq) {
       nextEditor.dispose();

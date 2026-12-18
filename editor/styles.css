@@ -1077,3 +1077,252 @@ textarea {
 .xlsx-row-resizer:hover {
   background: rgba(37, 99, 235, 0.45);
 }
+
+/* ------------------------------------------------------------------------ */
+/* Markdown editor                                                          */
+/* ------------------------------------------------------------------------ */
+.badge-md { background: #0f766e; color: #ffffff; }
+.badge-pdf { background: #b91c1c; color: #ffffff; }
+.badge-xmind { background: #d9480f; color: #ffffff; }
+
+.md-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.md-workspace[data-view-mode="edit"] .md-preview-pane {
+  display: none;
+}
+
+.md-workspace[data-view-mode="preview"] .md-edit-pane {
+  display: none;
+}
+
+.md-workspace[data-view-mode="edit"] .md-edit-pane,
+.md-workspace[data-view-mode="preview"] .md-preview-pane {
+  flex: 1 1 100%;
+}
+
+.md-pane {
+  flex: 1 1 50%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.md-pane + .md-pane {
+  border-left: 1px solid var(--border);
+}
+
+.md-textarea {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 16px 18px;
+  background: var(--card);
+  color: var(--fg);
+  font-family: "Cascadia Mono", Consolas, "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.65;
+  tab-size: 2;
+}
+
+.md-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 24px 48px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.md-preview > :first-child { margin-top: 0; }
+.md-preview h1 { font-size: 24px; margin: 18px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.md-preview h2 { font-size: 20px; margin: 16px 0 8px; }
+.md-preview h3 { font-size: 17px; margin: 14px 0 6px; }
+.md-preview h4, .md-preview h5, .md-preview h6 { font-size: 15px; margin: 12px 0 6px; }
+.md-preview p { margin: 8px 0; }
+.md-preview ul, .md-preview ol { margin: 8px 0; padding-left: 24px; }
+.md-preview li { margin: 3px 0; }
+.md-preview li.md-task { list-style: none; margin-left: -20px; }
+.md-preview li.md-task input { margin-right: 6px; vertical-align: middle; }
+.md-preview blockquote {
+  margin: 10px 0;
+  padding: 2px 12px;
+  border-left: 3px solid var(--primary);
+  color: var(--muted-fg);
+}
+.md-preview code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--muted);
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 12.5px;
+}
+.md-preview pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+}
+.md-preview pre code { padding: 0; background: transparent; }
+.md-preview a { color: var(--primary); }
+.md-preview hr { margin: 16px 0; border: 0; border-top: 1px solid var(--border); }
+.md-image {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--muted);
+  color: var(--muted-fg);
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------------ */
+/* PDF viewer                                                               */
+/* ------------------------------------------------------------------------ */
+.pdf-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--canvas-bg);
+}
+
+.pdf-scroll[hidden] {
+  display: none;
+}
+
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.pdf-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 2px;
+  box-shadow: var(--slide-shadow);
+  overflow: hidden;
+}
+
+.pdf-page canvas {
+  display: block;
+}
+
+/* ------------------------------------------------------------------------ */
+/* XMind mind map viewer                                                    */
+/* ------------------------------------------------------------------------ */
+.xm-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.xm-viewport[hidden] {
+  display: none;
+}
+
+.xm-scaler {
+  position: relative;
+}
+
+.xm-map {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.xm-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.xm-edges path {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  opacity: 0.88;
+}
+
+.xm-node {
+  position: absolute;
+  max-width: 240px;
+  padding: 6px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+  user-select: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.xm-node.xm-depth-0 {
+  padding: 8px 16px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.xm-node.xm-collapsed::after {
+  content: " +";
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Excalidraw and Draw.io viewers                                           */
+/* ------------------------------------------------------------------------ */
+.badge-exc { background: #6965db; color: #ffffff; }
+.badge-drawio { background: #ea580c; color: #ffffff; }
+
+.exc-viewport,
+.drawio-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.exc-viewport[hidden],
+.drawio-viewport[hidden] {
+  display: none;
+}
+
+.exc-scaler,
+.drawio-scaler {
+  position: relative;
+}
+
+.exc-canvas,
+.drawio-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.exc-canvas svg,
+.drawio-canvas svg {
+  display: block;
+}

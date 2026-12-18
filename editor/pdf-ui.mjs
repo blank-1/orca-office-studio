@@ -1,0 +1,286 @@
+/**
+ * Read-only PDF viewer for Orca custom editor frames, backed by the bundled pdf.js.
+ * Pages are stacked and rendered lazily as they scroll into view; page input and zoom controls.
+ */
+
+import * as pdfjs from "./vendor/pdfjs/pdf.mjs";
+import { ICONS } from "./icons.mjs";
+import { t } from "./i18n.mjs";
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/pdf.worker.mjs", import.meta.url).href;
+
+const GAP = 12;
+const PADDING = 16;
+
+export async function mountPdfViewer(container, { bytes, fileType, readOnly = true, initialPageIndex = 0 }) {
+  container.innerHTML = `
+    <div class="editor-root pdf-root">
+      <header class="toolbar pdf-toolbar">
+        <span class="badge badge-pdf">${String(fileType || "PDF").replace(/^\.+/, "").toUpperCase()}</span>
+        <span data-role="pdf-count" class="meta-text">0 / 0</span>
+        <span data-role="save-pill" class="save-pill" data-state="saved">只读</span>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-act="pdf-prev" class="btn btn-icon icon-btn" title="上一页">${ICONS.chevronLeft}</button>
+          <input data-role="pdf-page-input" class="size-input" type="number" min="1" value="1" title="页码" />
+          <span data-role="pdf-page-total" class="meta-text">/ 0</span>
+          <button data-act="pdf-next" class="btn btn-icon icon-btn" title="下一页">${ICONS.chevronRight}</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-act="pdf-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
+          <button data-act="pdf-fit" class="btn btn-icon icon-btn" title="适应宽度">${ICONS.fit}</button>
+          <button data-act="pdf-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
+          <span data-role="pdf-zoom" class="meta-text">100%</span>
+        </div>
+      </header>
+      <div data-role="pdf-status" class="status-view pdf-status" data-state="loading">正在加载 PDF…</div>
+      <main data-role="pdf-scroll" class="pdf-scroll" hidden>
+        <div data-role="pdf-pages" class="pdf-pages"></div>
+      </main>
+    </div>
+  `;
+
+  const rootEl = container.querySelector(".pdf-root");
+  const countEl = rootEl.querySelector('[data-role="pdf-count"]');
+  const pageInputEl = rootEl.querySelector('[data-role="pdf-page-input"]');
+  const pageTotalEl = rootEl.querySelector('[data-role="pdf-page-total"]');
+  const zoomEl = rootEl.querySelector('[data-role="pdf-zoom"]');
+  const statusEl = rootEl.querySelector('[data-role="pdf-status"]');
+  const scrollerEl = rootEl.querySelector('[data-role="pdf-scroll"]');
+  const pagesEl = rootEl.querySelector('[data-role="pdf-pages"]');
+  const savePillEl = rootEl.querySelector(".save-pill");
+  const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
+
+  let disposed = false;
+  let pdf = null;
+  let generation = 0;
+  let zoom = 1;
+  let fitScale = 1;
+  let baseWidth = 612;
+  let baseHeight = 792;
+  let currentPage = 1;
+  let slots = [];
+  let visible = new Set();
+  let io = null;
+  let ro = null;
+
+  function setSaveState(kind, label) {
+    if (!savePillEl) return;
+    savePillEl.dataset.state = kind;
+    savePillEl.textContent = label;
+  }
+
+  function showStatus(message) {
+    statusEl.textContent = message;
+    statusEl.dataset.state = "error";
+    statusEl.hidden = false;
+  }
+
+  const scale = () => fitScale * zoom;
+
+  function layout() {
+    if (!slots.length) return;
+    fitScale = Math.max(0.1, (scrollerEl.clientWidth - PADDING * 2) / baseWidth);
+    const s = scale();
+    for (const slot of slots) {
+      const w = Math.max(1, Math.round(baseWidth * s));
+      const h = Math.max(1, Math.round(baseHeight * s));
+      slot.box.style.width = `${w}px`;
+      slot.box.style.height = `${h}px`;
+    }
+    zoomEl.textContent = `${Math.round(zoom * 100)}%`;
+  }
+
+  async function renderSlot(slot) {
+    if (slot.rendered === generation || disposed) return;
+    slot.rendered = generation;
+    const gen = generation;
+    try {
+      const page = await pdf.getPage(slot.pageNumber);
+      if (disposed || gen !== generation) return;
+      const viewport = page.getViewport({ scale: scale() });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
+      canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+      canvas.style.width = `${viewport.width}px`;
+      canvas.style.height = `${viewport.height}px`;
+      await page.render({
+        canvasContext: canvas.getContext("2d"),
+        viewport,
+        transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
+        intent: "display",
+      }).promise;
+      if (disposed || gen !== generation) return;
+      slot.box.style.width = `${Math.max(1, Math.round(viewport.width))}px`;
+      slot.box.style.height = `${Math.max(1, Math.round(viewport.height))}px`;
+      slot.box.replaceChildren(canvas);
+    } catch (err) {
+      slot.rendered = -1;
+      console.error(`PDF page ${slot.pageNumber} failed to render`, err);
+    }
+  }
+
+  function rerender() {
+    generation++;
+    layout();
+    for (const slot of slots) {
+      if (visible.has(slot.box)) void renderSlot(slot);
+    }
+  }
+
+  function setZoom(next) {
+    const ratio = scrollerEl.scrollTop / Math.max(1, scrollerEl.scrollHeight);
+    zoom = Math.min(5, Math.max(0.25, next));
+    rerender();
+    scrollerEl.scrollTop = ratio * scrollerEl.scrollHeight;
+  }
+
+  function updatePageIndicator() {
+    countEl.textContent = `${currentPage} / ${pdf?.numPages || 0}`;
+    if (document.activeElement !== pageInputEl) pageInputEl.value = String(currentPage);
+  }
+
+  function goToPage(pageNumber) {
+    if (!slots.length) return;
+    const target = Math.min(Math.max(1, pageNumber), slots.length);
+    const slot = slots[target - 1];
+    scrollerEl.scrollTo({ top: Math.max(0, slot.box.offsetTop - PADDING), behavior: "auto" });
+    currentPage = target;
+    updatePageIndicator();
+  }
+
+  let ticking = false;
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      if (!slots.length) return;
+      const mark = scrollerEl.scrollTop + scrollerEl.clientHeight / 3;
+      const found = slots.find((slot) => slot.box.offsetTop + slot.box.offsetHeight > mark);
+      const nextPage = found ? found.pageNumber : slots.length;
+      if (nextPage !== currentPage) {
+        currentPage = nextPage;
+        updatePageIndicator();
+      }
+    });
+  }
+
+  qAct("pdf-prev").addEventListener("click", () => goToPage(currentPage - 1));
+  qAct("pdf-next").addEventListener("click", () => goToPage(currentPage + 1));
+  qAct("pdf-zoom-out").addEventListener("click", () => setZoom(zoom / 1.25));
+  qAct("pdf-zoom-in").addEventListener("click", () => setZoom(zoom * 1.25));
+  qAct("pdf-fit").addEventListener("click", () => setZoom(1));
+  pageInputEl.addEventListener("change", () => {
+    const value = Number.parseInt(pageInputEl.value, 10);
+    if (Number.isFinite(value)) goToPage(value);
+    else updatePageIndicator();
+  });
+  pageInputEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      pageInputEl.blur();
+      const value = Number.parseInt(pageInputEl.value, 10);
+      if (Number.isFinite(value)) goToPage(value);
+    }
+  });
+  scrollerEl.addEventListener("scroll", onScroll, { passive: true });
+
+  let editor;
+  try {
+    pdf = await pdfjs.getDocument({
+      data: bytes instanceof Uint8Array ? bytes.slice() : new Uint8Array(bytes.slice(0)),
+      isEvalSupported: false,
+    }).promise;
+    if (disposed) {
+      await pdf.destroy();
+      return { kind: "pdf", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
+    }
+    const firstPage = await pdf.getPage(1);
+    const baseViewport = firstPage.getViewport({ scale: 1 });
+    baseWidth = baseViewport.width || 612;
+    baseHeight = baseViewport.height || 792;
+    pageInputEl.max = String(pdf.numPages);
+    pageTotalEl.textContent = `/ ${pdf.numPages}`;
+    pagesEl.textContent = "";
+    slots = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const box = document.createElement("div");
+      box.className = "pdf-page";
+      box.dataset.page = String(pageNumber);
+      pagesEl.appendChild(box);
+      slots.push({ pageNumber, box, rendered: -1 });
+    }
+    statusEl.hidden = true;
+    scrollerEl.hidden = false;
+    layout();
+    if (typeof IntersectionObserver === "function") {
+      io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) visible.add(entry.target);
+            else visible.delete(entry.target);
+          }
+          for (const slot of slots) {
+            if (visible.has(slot.box)) void renderSlot(slot);
+          }
+        },
+        { root: scrollerEl, rootMargin: "700px 0px" },
+      );
+      for (const slot of slots) io.observe(slot.box);
+    } else {
+      for (const slot of slots) visible.add(slot.box);
+      for (const slot of slots) void renderSlot(slot);
+    }
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(() => rerender());
+      ro.observe(scrollerEl);
+    }
+    if (initialPageIndex > 0) {
+      requestAnimationFrame(() => goToPage(initialPageIndex + 1));
+    } else {
+      updatePageIndicator();
+    }
+    // Render the first page eagerly so the tab is not blank before observers fire.
+    void renderSlot(slots[0]);
+    editor = {
+      kind: "pdf",
+      getState: () => ({ pageIndex: Math.max(0, currentPage - 1) }),
+      setSaveState,
+      commitPendingEdits: () => {},
+      dispose: () => {
+        disposed = true;
+        generation++;
+        try {
+          io?.disconnect();
+        } catch {}
+        try {
+          ro?.disconnect();
+        } catch {}
+        try {
+          pdf?.destroy();
+        } catch {}
+        rootEl.remove();
+      },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    showStatus(`${t("无法打开 PDF 文档。", "Unable to open PDF document.")}\n${message}`);
+    editor = {
+      kind: "pdf",
+      getState: () => ({}),
+      setSaveState,
+      commitPendingEdits: () => {},
+      dispose: () => {
+        disposed = true;
+        try {
+          pdf?.destroy();
+        } catch {}
+        rootEl.remove();
+      },
+    };
+  }
+  return editor;
+}

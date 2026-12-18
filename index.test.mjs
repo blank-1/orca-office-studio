@@ -6,6 +6,9 @@ import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
 import { XlsxWorkbook } from "./editor/ooxml/xlsx-model.mjs";
 import { resolveColorElement } from "./editor/ooxml/colors.mjs";
 import { resolveCssFont } from "./editor/render.mjs";
+import { renderMarkdown } from "./editor/markdown-ui.mjs";
+import { parseXmind } from "./editor/xmind-ui.mjs";
+import { parseExcalidraw } from "./editor/excalidraw-ui.mjs";
 
 /* --------------------------------------------------------------------------
  * Minimal zero-dependency XML DOM for Node.js unit testing
@@ -598,4 +601,95 @@ test("v0.3.0: DOCX line spacing, cell alignment, table sizing & XLSX col/row res
   assert.ok(sData.rowHeightsPx.get(0) >= 42 && sData.rowHeightsPx.get(0) <= 46);
   assert.equal(sData.cells.get("0,0").style.align, "center");
   assert.equal(sData.cells.get("0,0").style.valign, "bottom");
+});
+
+test("Markdown renderer escapes HTML, blocks javascript URLs and renders common blocks", () => {
+  const html = renderMarkdown(
+    [
+      "# 标题",
+      "",
+      "**粗体** *斜体* ~~删除~~ `code`",
+      "",
+      "- 项目一",
+      "- [x] 已完成",
+      "",
+      "> 引用",
+      "",
+      "```js",
+      "const a = 1 < 2;",
+      "```",
+      "",
+      "<script>alert(1)</script>",
+      "",
+      "[bad](javascript:alert(1)) [ok](https://example.com)",
+    ].join("\n"),
+  );
+  assert.ok(html.includes("<h1>标题</h1>"));
+  assert.ok(html.includes("<strong>粗体</strong>"));
+  assert.ok(html.includes("<em>斜体</em>"));
+  assert.ok(html.includes("<del>删除</del>"));
+  assert.ok(html.includes("<code>code</code>"));
+  assert.ok(html.includes("<li>项目一</li>"));
+  assert.ok(html.includes('type="checkbox" disabled checked'));
+  assert.ok(html.includes("<blockquote>引用</blockquote>"));
+  assert.ok(html.includes("<pre><code>const a = 1 &lt; 2;</code></pre>"));
+  assert.ok(!html.includes("<script>"));
+  assert.ok(html.includes("&lt;script&gt;"));
+  assert.ok(!html.includes('href="javascript:'));
+  assert.ok(html.includes('href="https://example.com"'));
+});
+
+test("XMind parser reads content.json sheets and attached children", async () => {
+  const zip = new JSZip();
+  zip.file(
+    "content.json",
+    JSON.stringify([
+      {
+        title: "导图",
+        rootTopic: {
+          id: "root",
+          title: "中心主题",
+          notes: { plain: { content: "备注内容" } },
+          children: {
+            attached: [
+              {
+                id: "a",
+                title: "分支一",
+                children: { attached: [{ id: "a1", title: "子主题" }] },
+              },
+              { id: "b", title: "分支二" },
+            ],
+          },
+        },
+      },
+    ]),
+  );
+  const sheets = await parseXmind(await zip.generateAsync({ type: "uint8array" }));
+  assert.equal(sheets.length, 1);
+  assert.equal(sheets[0].title, "导图");
+  assert.equal(sheets[0].root.title, "中心主题");
+  assert.equal(sheets[0].root.notes, "备注内容");
+  assert.deepEqual(
+    sheets[0].root.children.map((n) => n.title),
+    ["分支一", "分支二"],
+  );
+  assert.equal(sheets[0].root.children[0].children[0].title, "子主题");
+});
+
+test("Excalidraw parser drops deleted elements and keeps files/appState", () => {
+  const scene = parseExcalidraw(
+    JSON.stringify({
+      type: "excalidraw",
+      elements: [
+        { id: "a", type: "rectangle", x: 10, y: 20, width: 100, height: 60 },
+        { id: "b", type: "text", text: "hi", x: 0, y: 0, isDeleted: true },
+      ],
+      files: { f1: { dataURL: "data:image/png;base64,AAAA" } },
+      appState: { viewBackgroundColor: "#ffffff" },
+    }),
+  );
+  assert.equal(scene.elements.length, 1);
+  assert.equal(scene.elements[0].id, "a");
+  assert.equal(scene.files.f1.dataURL, "data:image/png;base64,AAAA");
+  assert.equal(scene.appState.viewBackgroundColor, "#ffffff");
 });

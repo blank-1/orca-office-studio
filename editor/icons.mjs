@@ -90,4 +90,28 @@ export const ICONS = {
   reset: svg('<path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2M3 3v2.6h2.6"/>'),
   plus: svg('<path d="M8 3v10M3 8h10"/>'),
   minus: svg('<path d="M3 8h10"/>'),
+
+  // Markdown toolbar
+  mdQuote: svg(
+    '<path d="M3 5.2h3.6v3.3c0 2-1 3.3-3.2 4.1M9.4 5.2h3.6v3.3c0 2-1 3.3-3.2 4.1"/>',
+  ),
+  mdCode: svg('<path d="M5.5 4 2.5 8l3 4M10.5 4l3 4-3 4M9 3 7 13"/>'),
+  mdLink: svg(
+    '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l1.8-1.8a2.6 2.6 0 0 0-3.7-3.7L7.5 4.8M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.7 8.6a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/>',
+  ),
+  mdTask: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="m5 8 2 2 4-4"/>'),
+  mdSplit: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M8 3v10"/>'),
+  mdPreview: svg(
+    '<path d="M2 8s2.3-4.2 6-4.2S14 8 14 8s-2.3 4.2-6 4.2S2 8 2 8Z"/><circle cx="8" cy="8" r="1.8"/>',
+  ),
+  mdEdit: svg('<path d="M3 13h2.2l7.1-7.1-2.2-2.2L3 10.8V13ZM9.5 4.3l2.2 2.2M10.6 3.2a1.5 1.5 0 0 1 2.2 2.2l-.6.6-2.2-2.2.6-.6Z"/>'),
+  mdHeading: svg('<path d="M3 3v10M9.5 3v10M3 8h6.5M12 5.5V13M12 5.5c.8-.4 1.4-.3 1.9 0"/>'),
+  numberList: svg('<path d="M7 4h6.5M7 8h6.5M7 12h6.5M3 3.5l1-.7V6M2.6 6h2.2M3 9.3c1 0 1.6.4 1.6 1s-.6.9-1.3.9c.8 0 1.5.4 1.5 1.1s-.7 1.2-1.8 1.1"/>'),
+
+  // PDF / XMind
+  chevronLeft: svg('<path d="M10 3 5 8l5 5"/>'),
+  chevronRight: svg('<path d="m6 3 5 5-5 5"/>'),
+  rotate: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 1.8v3h-3"/>'),
+  expandAll: svg('<path d="M8 2v4M6 4l2-2 2 2M8 14v-4M6 12l2 2 2-2M2.5 8h11"/>'),
+  collapseAll: svg('<path d="M8 6V2M6 3.5 8 6l2-2.5M8 10v4M6 12.5 8 10l2 2.5M2.5 8h11"/>'),
 };
