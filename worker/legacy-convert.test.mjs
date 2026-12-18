@@ -40,17 +40,22 @@ test("legacyConversionPlan maps legacy extensions to OOXML outputs and back", ()
   assert.equal(legacyConversionPlan("xls", "toModern").outputType, "xlsx");
   assert.equal(legacyConversionPlan("xls", "toModern").inputType, "xlsm");
   assert.equal(legacyConversionPlan("xls", "toModern").saveFormat, 51);
-  assert.equal(legacyConversionPlan("xlt", "toModern").outputType, "xlsx");
+  assert.equal(legacyConversionPlan("dot", "toModern").outputType, "dotx");
+  assert.equal(legacyConversionPlan("dot", "toModern").saveFormat, 14);
+  assert.equal(legacyConversionPlan("xlt", "toModern").outputType, "xltx");
+  assert.equal(legacyConversionPlan("xlt", "toModern").saveFormat, 54);
   assert.equal(legacyConversionPlan("ppt", "toModern").outputType, "pptx");
-  assert.equal(legacyConversionPlan("pps", "toModern").outputType, "pptx");
-  assert.equal(legacyConversionPlan("pot", "toModern").saveFormat, 24);
+  assert.equal(legacyConversionPlan("pps", "toModern").outputType, "ppsx");
+  assert.equal(legacyConversionPlan("pps", "toModern").saveFormat, 28);
+  assert.equal(legacyConversionPlan("pot", "toModern").outputType, "potx");
+  assert.equal(legacyConversionPlan("pot", "toModern").saveFormat, 26);
 
   assert.equal(legacyConversionPlan("doc", "fromOoxml").outputType, "doc");
   assert.equal(legacyConversionPlan("dot", "fromOoxml").inputType, "docm");
   assert.equal(legacyConversionPlan("xls", "fromOoxml").saveFormat, 56);
   assert.equal(legacyConversionPlan("xlt", "fromOoxml").saveFormat, 17);
   assert.equal(legacyConversionPlan("ppt", "fromOoxml").saveFormat, 1);
-  assert.equal(legacyConversionPlan("pps", "fromOoxml").saveFormat, 2);
+  assert.equal(legacyConversionPlan("pps", "fromOoxml").saveFormat, 7);
   assert.equal(legacyConversionPlan("pot", "fromOoxml").saveFormat, 5);
 
   assert.equal(legacyConversionPlan("docx", "toOoxml"), null);

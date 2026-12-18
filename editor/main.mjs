@@ -234,12 +234,12 @@ function friendlyConverter(converter) {
 
 const MODERN_EXT_BY_LEGACY = Object.freeze({
   doc: "docx",
-  dot: "docx",
+  dot: "dotx",
   xls: "xlsx",
-  xlt: "xlsx",
+  xlt: "xltx",
   ppt: "pptx",
-  pps: "pptx",
-  pot: "pptx",
+  pps: "ppsx",
+  pot: "potx",
 });
 
 const OFFICE_MIME_BY_EXT = Object.freeze({

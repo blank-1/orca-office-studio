@@ -33,15 +33,19 @@ const LEGACY_SPECS = Object.freeze({
   xls: { kind: "excel", ooxmlType: "xlsm", saveFormat: 56 },
   xlt: { kind: "excel", ooxmlType: "xlsm", saveFormat: 17 },
   ppt: { kind: "ppt", ooxmlType: "pptm", saveFormat: 1 },
-  pps: { kind: "ppt", ooxmlType: "pptm", saveFormat: 2 },
+  pps: { kind: "ppt", ooxmlType: "pptm", saveFormat: 7 },
   pot: { kind: "ppt", ooxmlType: "pptm", saveFormat: 5 },
 });
 
 const OOXML_SAVE_FORMATS = Object.freeze({ word: 13, excel: 52, ppt: 25 });
-const MODERN_OOXML = Object.freeze({
-  word: { outputType: "docx", saveFormat: 12 },
-  excel: { outputType: "xlsx", saveFormat: 51 },
+const MODERN_OOXML_BY_EXT = Object.freeze({
+  doc: { outputType: "docx", saveFormat: 12 },
+  dot: { outputType: "dotx", saveFormat: 14 },
+  xls: { outputType: "xlsx", saveFormat: 51 },
+  xlt: { outputType: "xltx", saveFormat: 54 },
   ppt: { outputType: "pptx", saveFormat: 24 },
+  pps: { outputType: "ppsx", saveFormat: 28 },
+  pot: { outputType: "potx", saveFormat: 26 },
 });
 
 export const LEGACY_EXTENSIONS = Object.freeze(Object.keys(LEGACY_SPECS));
@@ -59,7 +63,7 @@ export function legacyConversionPlan(fileType, direction) {
   const spec = LEGACY_SPECS[ext];
   if (!spec || !["toOoxml", "fromOoxml", "toModern"].includes(direction)) return null;
   if (direction === "toModern") {
-    const modern = MODERN_OOXML[spec.kind];
+    const modern = MODERN_OOXML_BY_EXT[ext];
     return {
       ...spec,
       ext,
@@ -224,7 +228,7 @@ function pickConverterOrder(plan) {
   return order;
 }
 
-/** Convert a legacy file buffer in either direction. Exported for worker/tests. */
+/** Convert a legacy file buffer in a supported direction. Exported for worker/tests. */
 export async function convertLegacyBuffer({ direction, fileType, bytes, options = {} }) {
   if (!["toOoxml", "fromOoxml", "toModern"].includes(direction)) {
     throw new Error(`Unsupported conversion direction: ${String(direction)}`);
