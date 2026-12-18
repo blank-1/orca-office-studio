@@ -138,6 +138,7 @@ orca plugin update local.office-studio
 - `editor/main.mjs` 按文件格式动态加载对应的编辑器模块；打开 Office 或 Markdown 时不会加载 PDF.js 等无关依赖。
 - PDF 布局计算位于 `editor/pdf-layout.mjs`，供 `editor/pdf-ui.mjs` 与单元测试复用。
 - 第三方运行库位于 `editor/vendor/` 并在本地加载（JSZip、PDF.js、draw.io viewer/static 资源等）；插件 frame 运行在严格 CSP 下（离线，`connect-src 'self' data: blob:`，禁止 iframe/eval）。
+- `scripts/vendor-manifest.json` 记录每个 vendor 组件的版本、来源、许可文件和 SHA-256；`scripts/verify-vendor.mjs` 校验文件哈希、许可文件是否存在，并拒绝未登记的 vendor 文件。
 
 ## 开发与测试
 
@@ -147,6 +148,7 @@ node --test drawio-extra.test.mjs markdown-extra.test.mjs markdown-blocks-extra.
 orca plugin test .
 orca plugin validate . --json
 orca plugin check . --json
+node scripts/verify-vendor.mjs
 ```
 
 测试覆盖：OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、Draw.io 形状与剪贴板与字体样式、XMind 搜索/复制子树/Markdown 导出、PDF 旋转与混合页面尺寸适配、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
@@ -162,4 +164,4 @@ orca plugin check . --json
 
 ## 第三方组件许可
 
-本项目使用 MIT License。第三方组件包括 JSZip（MIT）、PDF.js（Apache-2.0，见 `editor/vendor/pdfjs/LICENSE`）、draw.io viewer/static 资源、stencils 与默认样式（Apache-2.0，见 `editor/vendor/drawio/LICENSE`）。
+本项目使用 MIT License。第三方组件包括 JSZip（MIT 或 GPL-3.0，见 `editor/vendor/jszip.LICENSE`）、PDF.js（Apache-2.0，见 `editor/vendor/pdfjs/LICENSE`）、draw.io viewer/static 资源、stencils 与默认样式（Apache-2.0，见 `editor/vendor/drawio/LICENSE`）。版本、来源与校验值见 `scripts/vendor-manifest.json`。
