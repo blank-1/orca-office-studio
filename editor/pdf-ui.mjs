@@ -6,6 +6,15 @@
 import * as pdfjs from "./vendor/pdfjs/pdf.mjs";
 import { ICONS } from "./icons.mjs";
 import { t } from "./i18n.mjs";
+import {
+  FALLBACK_PAGE_HEIGHT,
+  FALLBACK_PAGE_WIDTH,
+  MIN_FIT_SCALE,
+  computeFitScale,
+  maxDimensions,
+  normalizeRotation,
+  rotatedDimensions,
+} from "./pdf-layout.mjs";
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/pdf.worker.mjs", import.meta.url).href;
 
@@ -39,6 +48,8 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
           <button data-act="pdf-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="pdf-fit" class="btn btn-icon icon-btn" title="适应宽度">${ICONS.fit}</button>
           <button data-act="pdf-fit-page" class="btn btn-icon icon-btn" title="适应页面">${ICONS.fitPage}</button>
+          <button data-act="pdf-rotate-left" class="btn btn-icon icon-btn" title="向左旋转">${ICONS.rotateLeft}</button>
+          <button data-act="pdf-rotate-right" class="btn btn-icon icon-btn" title="向右旋转">${ICONS.rotateRight}</button>
           <button data-act="pdf-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
           <span data-role="pdf-zoom" class="meta-text">100%</span>
         </div>
@@ -70,14 +81,19 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   let zoom = 1;
   let fitMode = "width";
   let fitScale = 1;
-  let baseWidth = 612;
-  let baseHeight = 792;
+  let rotation = 0;
+  let pageDims = [];
+  let maxPageWidth = FALLBACK_PAGE_WIDTH;
+  let maxPageHeight = FALLBACK_PAGE_HEIGHT;
   let currentPage = 1;
   let slots = [];
   let visible = new Set();
   let io = null;
   let ro = null;
   let resizeFrame = 0;
+  let layoutFrame = 0;
+  let scrollFrame = 0;
+  let initialFrame = 0;
   let lastViewportWidth = 0;
   let lastViewportHeight = 0;
   let searchTimer = 0;
@@ -103,6 +119,68 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   }
 
   const scale = () => fitScale * zoom;
+
+  function destroyDocument() {
+    const doc = pdf;
+    pdf = null;
+    if (!doc) return;
+    try {
+      const pending = doc.destroy?.();
+      pending?.catch?.(() => {});
+    } catch {
+      // ignore
+    }
+  }
+
+  function refreshMaxDimensions() {
+    const next = maxDimensions(pageDims, rotation);
+    maxPageWidth = next.width;
+    maxPageHeight = next.height;
+  }
+
+  function pageDisplayDimensions(pageNumber) {
+    const dims = pageDims[pageNumber - 1];
+    if (dims) return rotatedDimensions(dims.width, dims.height, rotation);
+    return { width: maxPageWidth, height: maxPageHeight };
+  }
+
+  function shouldRenderSlot(slot) {
+    return visible.has(slot.box) || slot.pageNumber === currentPage;
+  }
+
+  function cancelTextLayer(slot) {
+    try {
+      slot.textLayer?.cancel?.();
+    } catch {
+      // ignore
+    }
+    slot.textLayer = null;
+    slot.textDivs = null;
+  }
+
+  function cancelSlotWork(slot) {
+    try {
+      slot.renderTask?.cancel?.();
+    } catch {
+      // ignore
+    }
+    slot.renderTask = null;
+    cancelTextLayer(slot);
+  }
+
+  function invalidateRenderedSlots({ clearTextLayers = false } = {}) {
+    generation++;
+    for (const slot of slots) {
+      slot.rendered = -1;
+      try {
+        slot.renderTask?.cancel?.();
+      } catch {
+        // ignore
+      }
+      slot.renderTask = null;
+      if (clearTextLayers) cancelTextLayer(slot);
+    }
+  }
 
   async function getPageTextContent(pageNumber) {
     let pending = textContentCache.get(pageNumber);
@@ -260,47 +338,119 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   }
 
   function layout() {
-    if (!slots.length) return;
-    const widthScale = Math.max(0.1, (scrollerEl.clientWidth - PADDING * 2) / baseWidth);
-    if (fitMode === "page") {
-      const heightScale = Math.max(0.1, (scrollerEl.clientHeight - PADDING * 2) / baseHeight);
-      fitScale = Math.min(widthScale, heightScale);
-    } else {
-      fitScale = widthScale;
-    }
+    if (!slots.length) return { scaleChanged: false, slotChanged: false };
+    const previousScale = fitScale;
+    fitScale = computeFitScale({
+      viewportWidth: scrollerEl.clientWidth,
+      viewportHeight: scrollerEl.clientHeight,
+      maxWidth: maxPageWidth,
+      maxHeight: maxPageHeight,
+      fitMode,
+      padding: PADDING,
+      minScale: MIN_FIT_SCALE,
+    });
     const s = scale();
+    let slotChanged = false;
     for (const slot of slots) {
-      const w = Math.max(1, Math.round(baseWidth * s));
-      const h = Math.max(1, Math.round(baseHeight * s));
+      const dims = pageDisplayDimensions(slot.pageNumber);
+      const w = Math.max(1, Math.round(dims.width * s));
+      const h = Math.max(1, Math.round(dims.height * s));
+      if (slot.layoutWidth !== w || slot.layoutHeight !== h) slotChanged = true;
+      slot.layoutWidth = w;
+      slot.layoutHeight = h;
       slot.box.style.width = `${w}px`;
       slot.box.style.height = `${h}px`;
     }
     zoomEl.textContent = `${Math.round(zoom * 100)}%`;
+    return { scaleChanged: fitScale !== previousScale, slotChanged };
+  }
+
+  function scheduleDimensionRefresh() {
+    if (disposed || layoutFrame) return;
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = 0;
+      if (disposed) return;
+      refreshMaxDimensions();
+      const { scaleChanged, slotChanged } = layout();
+      if (!scaleChanged && !slotChanged) return;
+      syncCurrentPageFromScroll();
+      if (!scaleChanged) return;
+      invalidateRenderedSlots();
+      for (const slot of slots) {
+        if (shouldRenderSlot(slot)) void renderSlot(slot);
+      }
+    });
+  }
+
+  async function fetchPageDimensions(doc, pageNumber) {
+    const page = await doc.getPage(pageNumber);
+    const viewport = page.getViewport({ scale: 1 });
+    return {
+      width:
+        Number.isFinite(viewport.width) && viewport.width > 0
+          ? viewport.width
+          : FALLBACK_PAGE_WIDTH,
+      height:
+        Number.isFinite(viewport.height) && viewport.height > 0
+          ? viewport.height
+          : FALLBACK_PAGE_HEIGHT,
+    };
+  }
+
+  async function discoverPageDimensions() {
+    const doc = pdf;
+    if (!doc) return;
+    for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber++) {
+      if (disposed || pdf !== doc) return;
+      if (pageDims[pageNumber - 1]) continue;
+      let dims;
+      try {
+        dims = await fetchPageDimensions(doc, pageNumber);
+      } catch {
+        continue;
+      }
+      if (disposed || pdf !== doc) return;
+      const previous = pageDims[pageNumber - 1];
+      if (previous && previous.width === dims.width && previous.height === dims.height) {
+        continue;
+      }
+      pageDims[pageNumber - 1] = dims;
+      scheduleDimensionRefresh();
+    }
   }
 
   async function renderSlot(slot) {
     if (slot.rendered === generation || disposed) return;
     slot.rendered = generation;
     const gen = generation;
+    let renderTask = null;
     try {
-      slot.textLayer?.cancel?.();
-      slot.textLayer = null;
-      slot.textDivs = null;
+      try {
+        slot.renderTask?.cancel?.();
+      } catch {
+        // ignore
+      }
+      slot.renderTask = null;
+      cancelTextLayer(slot);
       const page = await pdf.getPage(slot.pageNumber);
       if (disposed || gen !== generation) return;
-      const viewport = page.getViewport({ scale: scale() });
+      const pageRotation = normalizeRotation((Number(page.rotate) || 0) + rotation);
+      const viewport = page.getViewport({ scale: scale(), rotation: pageRotation });
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
       canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
       canvas.style.width = `${viewport.width}px`;
       canvas.style.height = `${viewport.height}px`;
-      await page.render({
+      renderTask = page.render({
         canvasContext: canvas.getContext("2d"),
         viewport,
         transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0],
         intent: "display",
-      }).promise;
+      });
+      slot.renderTask = renderTask;
+      await renderTask.promise;
+      if (slot.renderTask === renderTask) slot.renderTask = null;
       if (disposed || gen !== generation) return;
       slot.box.style.width = `${Math.max(1, Math.round(viewport.width))}px`;
       slot.box.style.height = `${Math.max(1, Math.round(viewport.height))}px`;
@@ -329,6 +479,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
         }
       }
     } catch (err) {
+      if (renderTask && slot.renderTask === renderTask) slot.renderTask = null;
       if (disposed || gen !== generation) return;
       slot.rendered = -1;
       console.error(`PDF page ${slot.pageNumber} failed to render`, err);
@@ -336,11 +487,25 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   }
 
   function rerender() {
-    generation++;
+    invalidateRenderedSlots();
     layout();
     for (const slot of slots) {
-      if (visible.has(slot.box)) void renderSlot(slot);
+      if (shouldRenderSlot(slot)) void renderSlot(slot);
     }
+  }
+
+  function rotateDocument(delta) {
+    const next = normalizeRotation(rotation + delta);
+    if (next === rotation) return;
+    rotation = next;
+    refreshMaxDimensions();
+    invalidateRenderedSlots({ clearTextLayers: true });
+    rebuildSearchHighlights();
+    layout();
+    for (const slot of slots) {
+      if (shouldRenderSlot(slot)) void renderSlot(slot);
+    }
+    goToPage(currentPage);
   }
 
   function setZoom(next) {
@@ -348,6 +513,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     zoom = Math.min(5, Math.max(0.25, next));
     rerender();
     scrollerEl.scrollTop = ratio * scrollerEl.scrollHeight;
+    syncCurrentPageFromScroll();
   }
 
   function updatePageIndicator() {
@@ -427,20 +593,26 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     updatePageIndicator();
   }
 
+  function syncCurrentPageFromScroll() {
+    if (!slots.length) return;
+    const mark = scrollerEl.scrollTop + scrollerEl.clientHeight / 3;
+    const found = slots.find((slot) => slot.box.offsetTop + slot.box.offsetHeight > mark);
+    const nextPage = found ? found.pageNumber : slots.length;
+    if (nextPage !== currentPage) {
+      currentPage = nextPage;
+      updatePageIndicator();
+    }
+  }
+
   let ticking = false;
   function onScroll() {
-    if (ticking) return;
+    if (ticking || disposed) return;
     ticking = true;
-    requestAnimationFrame(() => {
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
       ticking = false;
-      if (!slots.length) return;
-      const mark = scrollerEl.scrollTop + scrollerEl.clientHeight / 3;
-      const found = slots.find((slot) => slot.box.offsetTop + slot.box.offsetHeight > mark);
-      const nextPage = found ? found.pageNumber : slots.length;
-      if (nextPage !== currentPage) {
-        currentPage = nextPage;
-        updatePageIndicator();
-      }
+      if (disposed || !slots.length) return;
+      syncCurrentPageFromScroll();
     });
   }
 
@@ -456,6 +628,8 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     fitMode = "page";
     setZoom(1);
   });
+  qAct("pdf-rotate-left").addEventListener("click", () => rotateDocument(-90));
+  qAct("pdf-rotate-right").addEventListener("click", () => rotateDocument(90));
   pageInputEl.addEventListener("change", () => {
     const value = Number.parseInt(pageInputEl.value, 10);
     if (Number.isFinite(value)) goToPage(value);
@@ -559,27 +733,47 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       isEvalSupported: false,
     }).promise;
     if (disposed) {
-      await pdf.destroy();
+      destroyDocument();
       return { kind: "pdf", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
     }
-    const firstPage = await pdf.getPage(1);
-    const baseViewport = firstPage.getViewport({ scale: 1 });
-    baseWidth = baseViewport.width || 612;
-    baseHeight = baseViewport.height || 792;
     pageInputEl.max = String(pdf.numPages);
     pageTotalEl.textContent = `/ ${pdf.numPages}`;
     pagesEl.textContent = "";
+    pageDims = new Array(pdf.numPages).fill(null);
+    pageDims[0] = await fetchPageDimensions(pdf, 1);
+    if (disposed) {
+      destroyDocument();
+      return { kind: "pdf", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
+    }
+    refreshMaxDimensions();
     slots = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
       const box = document.createElement("div");
       box.className = "pdf-page";
       box.dataset.page = String(pageNumber);
       pagesEl.appendChild(box);
-      slots.push({ pageNumber, box, rendered: -1 });
+      slots.push({
+        pageNumber,
+        box,
+        rendered: -1,
+        renderTask: null,
+        textLayer: null,
+        textDivs: null,
+        layoutWidth: 0,
+        layoutHeight: 0,
+      });
     }
     statusEl.hidden = true;
     scrollerEl.hidden = false;
-    layout();
+    for (let pass = 0; pass < 2; pass++) {
+      const width = scrollerEl.clientWidth;
+      const height = scrollerEl.clientHeight;
+      layout();
+      if (width === scrollerEl.clientWidth && height === scrollerEl.clientHeight) break;
+    }
+    lastViewportWidth = scrollerEl.clientWidth;
+    lastViewportHeight = scrollerEl.clientHeight;
+    void discoverPageDimensions();
     if (typeof IntersectionObserver === "function") {
       io = new IntersectionObserver(
         (entries) => {
@@ -610,12 +804,17 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
           lastViewportWidth = width;
           lastViewportHeight = height;
           rerender();
+          syncCurrentPageFromScroll();
         });
       });
       ro.observe(scrollerEl);
     }
     if (initialPageIndex > 0) {
-      requestAnimationFrame(() => goToPage(initialPageIndex + 1));
+      initialFrame = requestAnimationFrame(() => {
+        initialFrame = 0;
+        if (disposed) return;
+        goToPage(initialPageIndex + 1);
+      });
     } else {
       updatePageIndicator();
     }
@@ -628,16 +827,29 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       setSaveState,
       commitPendingEdits: () => {},
       dispose: () => {
+        if (disposed) return;
         disposed = true;
         generation++;
         searchSeq++;
         clearTimeout(searchTimer);
+        searchTimer = 0;
         cancelAnimationFrame(resizeFrame);
+        resizeFrame = 0;
+        cancelAnimationFrame(layoutFrame);
+        layoutFrame = 0;
+        cancelAnimationFrame(scrollFrame);
+        scrollFrame = 0;
+        cancelAnimationFrame(initialFrame);
+        initialFrame = 0;
         if (canHighlight) {
           globalThis.CSS.highlights.delete("pdf-search");
           globalThis.CSS.highlights.delete("pdf-search-current");
         }
-        for (const slot of slots) slot.textLayer?.cancel?.();
+        for (const slot of slots) {
+          cancelSlotWork(slot);
+          slot.rendered = -1;
+        }
+        textContentCache.clear();
         window.removeEventListener("keydown", onKeyDown);
         try {
           io?.disconnect();
@@ -645,26 +857,50 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
         try {
           ro?.disconnect();
         } catch {}
-        try {
-          pdf?.destroy();
-        } catch {}
+        destroyDocument();
         rootEl.remove();
       },
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     showStatus(`${t("无法打开 PDF 文档。", "Unable to open PDF document.")}\n${message}`);
+    window.removeEventListener("keydown", onKeyDown);
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
+    cancelAnimationFrame(layoutFrame);
+    layoutFrame = 0;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    cancelAnimationFrame(initialFrame);
+    initialFrame = 0;
+    if (canHighlight) {
+      globalThis.CSS.highlights.delete("pdf-search");
+      globalThis.CSS.highlights.delete("pdf-search-current");
+    }
+    for (const slot of slots) {
+      cancelSlotWork(slot);
+      slot.rendered = -1;
+    }
+    textContentCache.clear();
+    try {
+      io?.disconnect();
+    } catch {}
+    try {
+      ro?.disconnect();
+    } catch {}
+    destroyDocument();
     editor = {
       kind: "pdf",
       getState: () => ({}),
       setSaveState,
       commitPendingEdits: () => {},
       dispose: () => {
+        if (disposed) return;
         disposed = true;
         window.removeEventListener("keydown", onKeyDown);
-        try {
-          pdf?.destroy();
-        } catch {}
+        destroyDocument();
         rootEl.remove();
       },
     };

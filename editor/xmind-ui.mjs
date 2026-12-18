@@ -33,6 +33,126 @@ function newTopicId() {
   return `topic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function getHostSaveAs() {
+  try {
+    if (typeof window === "undefined") return null;
+    const files = window.orca?.files;
+    const saveAs = files?.saveAs;
+    if (!files || typeof saveAs !== "function") return null;
+    if (files.disabled === true || files.enabled === false) return null;
+    if (saveAs.disabled === true || saveAs.enabled === false) return null;
+    return (payload) => saveAs.call(files, payload);
+  } catch {
+    return null;
+  }
+}
+
+function extractDocumentBaseName(doc) {
+  if (!doc || typeof doc !== "object") return "";
+  for (const key of ["fileName", "filename", "name", "filePath", "path", "uri", "title"]) {
+    const value = doc[key];
+    if (typeof value !== "string" || !value.trim()) continue;
+    const leaf = value.trim().split(/[\\/]/).pop() || "";
+    const stripped = leaf.replace(/\.[^.]+$/, "");
+    if (stripped.trim()) return stripped;
+  }
+  return "";
+}
+
+function sanitizeFilenamePart(value, fallback = "") {
+  const cleaned = String(value ?? "")
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.\s]+|[-.\s]+$/g, "")
+    .slice(0, 80)
+    .replace(/[-.\s]+$/g, "");
+  return cleaned || fallback;
+}
+
+/**
+ * Deep-clone a raw topic subtree and regenerate every topic `id`.
+ * All other properties (notes, styles, unknown keys) and child buckets are preserved.
+ */
+export function cloneTopicTree(raw, makeId = newTopicId) {
+  if (!raw || typeof raw !== "object") return raw;
+  const nextId = typeof makeId === "function" ? makeId : newTopicId;
+  const clone = JSON.parse(JSON.stringify(raw));
+  const assignIds = (topic) => {
+    if (!topic || typeof topic !== "object") return;
+    topic.id = nextId();
+    const children = topic.children;
+    if (Array.isArray(children)) {
+      for (const child of children) assignIds(child);
+    } else if (children && typeof children === "object") {
+      for (const key of Object.keys(children)) {
+        const list = children[key];
+        if (!Array.isArray(list)) continue;
+        for (const child of list) assignIds(child);
+      }
+    }
+  };
+  assignIds(clone);
+  return clone;
+}
+
+function markdownTitle(raw) {
+  const title = String(raw?.title ?? "")
+    .replace(/\s*\r?\n\s*/g, " ")
+    .trim();
+  return title || t("未命名", "Untitled");
+}
+
+function rawChildrenInOrder(raw) {
+  if (!raw || typeof raw !== "object") return [];
+  if (Array.isArray(raw.children)) return raw.children;
+  if (!raw.children || typeof raw.children !== "object") return [];
+  const out = [];
+  for (const key of CHILD_BUCKETS) {
+    const list = raw.children[key];
+    if (!Array.isArray(list)) continue;
+    for (const child of list) if (child && typeof child === "object") out.push(child);
+  }
+  return out;
+}
+
+/**
+ * Render a sheet (raw `{ title, rootTopic }` or normalized `{ title, root }`) as a
+ * readable Markdown outline. Never mutates the input.
+ */
+export function sheetToMarkdown(sheet) {
+  if (!sheet || typeof sheet !== "object") return "";
+  const root =
+    sheet.rootTopic && typeof sheet.rootTopic === "object" ? sheet.rootTopic : sheet.root;
+  if (!root || typeof root !== "object") return "";
+  const lines = [];
+  const notesOf = (raw) => {
+    const text = rawNotesText(raw);
+    if (text) return text;
+    return typeof raw?.notes === "string" ? raw.notes : "";
+  };
+  const emitNotes = (raw, depth) => {
+    const text = notesOf(raw);
+    if (!text) return;
+    const indent = "  ".repeat(depth + 1);
+    for (const line of String(text).replace(/\r\n?/g, "\n").split("\n")) {
+      const trimmed = line.trim();
+      if (trimmed) lines.push(`${indent}> ${trimmed}`);
+    }
+  };
+  const visit = (raw, depth) => {
+    if (!raw || typeof raw !== "object") return;
+    const title = markdownTitle(raw);
+    lines.push(depth === 0 ? `# ${title}` : `${"  ".repeat(depth)}- ${title}`);
+    emitNotes(raw, depth);
+    for (const child of rawChildrenInOrder(raw)) visit(child, depth + 1);
+  };
+  visit(root, 0);
+  return lines.join("\n");
+}
+
 function normalizeHexColor(value) {
   if (typeof value !== "string") return "";
   const text = value.trim();
@@ -274,6 +394,7 @@ export async function mountXmindViewer(
         <span class="badge badge-xmind">${String(fileType || "XMIND").replace(/^\.+/, "").toUpperCase()}</span>
         <span data-role="xm-meta" class="meta-text">0 主题</span>
         <span data-role="save-pill" class="save-pill" data-state="saved">只读</span>
+        <span data-role="xm-hint" class="meta-text"></span>
         <div class="divider"></div>
         <select data-role="xm-sheet" class="select-ctrl" title="Sheet" data-i18n-skip hidden></select>
         <div class="divider"></div>
@@ -290,12 +411,16 @@ export async function mountXmindViewer(
           <button data-act="xm-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
           <span data-role="xm-zoom" class="meta-text">100%</span>
         </div>
+        <div class="toolbar-group" data-role="xm-export-group">
+          <button data-act="xm-export-md" class="btn btn-icon icon-btn" title="导出 Markdown" disabled>${ICONS.download}</button>
+        </div>
         <div class="divider xm-edit-divider" hidden></div>
         <div class="toolbar-group xm-edit-group" data-role="xm-edit-group" hidden>
           <button data-act="xm-undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)">${ICONS.undo}</button>
           <button data-act="xm-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
           <button data-act="xm-add-child" class="btn btn-icon icon-btn" title="新增子主题 (Tab)">${ICONS.plus}</button>
           <button data-act="xm-add-sibling" class="btn btn-icon icon-btn" title="新增同级主题 (Enter)">${ICONS.duplicate}</button>
+          <button data-act="xm-duplicate" class="btn btn-icon icon-btn" title="复制主题 (Ctrl+D)" disabled>${ICONS.duplicate}</button>
           <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
           <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
           <button data-act="xm-note" class="btn btn-icon icon-btn" title="编辑备注">${ICONS.note}</button>
@@ -306,6 +431,7 @@ export async function mountXmindViewer(
           <button data-act="xm-move-up" class="btn btn-icon icon-btn" title="上移主题">${ICONS.arrowUp}</button>
           <button data-act="xm-move-down" class="btn btn-icon icon-btn" title="下移主题">${ICONS.arrowDown}</button>
           <button data-act="xm-add-sheet" class="btn btn-icon icon-btn" title="新增画布">${ICONS.plus}</button>
+          <button data-act="xm-duplicate-sheet" class="btn btn-icon icon-btn" title="复制画布" disabled>${ICONS.duplicate}</button>
           <button data-act="xm-rename-sheet" class="btn btn-icon icon-btn" title="重命名画布">${ICONS.mdEdit}</button>
           <button data-act="xm-delete-sheet" class="btn btn-icon icon-btn" title="删除画布">${ICONS.trash}</button>
           <button data-act="xm-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
@@ -328,6 +454,7 @@ export async function mountXmindViewer(
   const rootEl = container.querySelector(".xm-root");
   const metaEl = rootEl.querySelector('[data-role="xm-meta"]');
   const savePillEl = rootEl.querySelector(".save-pill");
+  const hintEl = rootEl.querySelector('[data-role="xm-hint"]');
   const sheetSelectEl = rootEl.querySelector('[data-role="xm-sheet"]');
   const zoomEl = rootEl.querySelector('[data-role="xm-zoom"]');
   const statusEl = rootEl.querySelector('[data-role="xm-status"]');
@@ -364,6 +491,10 @@ export async function mountXmindViewer(
   let searchCurrent = null;
   let searchTimer = 0;
   let searchPending = false;
+  let exporting = false;
+  let exportNotice = "";
+  let exportNoticeTimer = 0;
+  let docBaseName = "";
 
   const offLanguage = onLanguageChange(() => {
     if (!disposed && sheets.length) renderSheet();
@@ -373,6 +504,109 @@ export async function mountXmindViewer(
     if (!savePillEl) return;
     savePillEl.dataset.state = kind;
     savePillEl.textContent = label;
+  }
+
+  function updateHint() {
+    if (!hintEl) return;
+    if (exporting) {
+      hintEl.textContent = t("正在导出…", "Exporting…");
+      return;
+    }
+    hintEl.textContent = exportNotice || "";
+  }
+
+  function setExportNotice(text, duration = 0) {
+    if (exportNoticeTimer) {
+      clearTimeout(exportNoticeTimer);
+      exportNoticeTimer = 0;
+    }
+    exportNotice = text || "";
+    updateHint();
+    if (exportNotice && duration > 0) {
+      exportNoticeTimer = setTimeout(() => {
+        exportNoticeTimer = 0;
+        if (disposed) return;
+        exportNotice = "";
+        updateHint();
+      }, duration);
+    }
+  }
+
+  function updateExportControls() {
+    const btn = qAct("xm-export-md");
+    if (!btn) return;
+    const available = Boolean(getHostSaveAs());
+    const ready = Boolean(sheets[sheetIndex] || (Array.isArray(rawData) && rawData[sheetIndex]));
+    btn.disabled = !available || !ready || exporting || disposed;
+    if (!available) {
+      btn.title = t("当前环境不支持导出保存", "Export is unavailable in this environment");
+    } else if (exporting) {
+      btn.title = t("正在导出…", "Exporting…");
+    } else if (!ready) {
+      btn.title = t("正在加载…", "Loading…");
+    } else {
+      btn.title = t("导出 Markdown", "Export Markdown");
+    }
+  }
+
+  async function refreshDocumentBaseName() {
+    try {
+      if (typeof window === "undefined") return;
+      const docApi = window.orca?.document;
+      if (!docApi) return;
+      const direct = extractDocumentBaseName(docApi);
+      if (direct) docBaseName = direct;
+      if (typeof docApi.get === "function") {
+        const doc = await docApi.get();
+        const base = extractDocumentBaseName(doc);
+        if (base) docBaseName = base;
+      }
+    } catch {
+      // Document metadata is optional; filename falls back to the sheet title.
+    }
+  }
+
+  async function exportCurrentSheetMarkdown() {
+    if (disposed || exporting) return;
+    const sheet = rawData?.[sheetIndex] || sheets[sheetIndex];
+    if (!sheet) return;
+    const saveAs = getHostSaveAs();
+    if (!saveAs) {
+      updateExportControls();
+      return;
+    }
+    exporting = true;
+    setExportNotice("");
+    updateExportControls();
+    try {
+      if (!docBaseName) await refreshDocumentBaseName();
+      const fallback = sheets[sheetIndex]?.title || t("思维导图", "mind map");
+      const base = sanitizeFilenamePart(docBaseName || fallback, "xmind");
+      const filename = `${base}.md`;
+      const bytes = new TextEncoder().encode(sheetToMarkdown(sheet));
+      const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const result = await saveAs({ data, suggestedName: filename, mimeType: "text/markdown" });
+      if (disposed) return;
+      if (result?.status === "cancelled" || result?.status === "canceled") return;
+      setExportNotice(`${t("已导出", "Exported")} ${filename}`, 3500);
+    } catch (err) {
+      if (disposed) return;
+      const code = String(err?.code || "").toLowerCase();
+      if (code === "cancelled" || code === "canceled" || err?.name === "AbortError") return;
+      try {
+        console.error("[orca-office-studio] XMind Markdown export failed", err);
+      } catch {
+        // ignore console failures
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      setExportNotice(`${t("导出失败：", "Export failed: ")}${message}`, 6000);
+    } finally {
+      exporting = false;
+      if (!disposed) {
+        updateExportControls();
+        updateHint();
+      }
+    }
   }
 
   function applyZoom() {
@@ -709,6 +943,7 @@ export async function mountXmindViewer(
     qAct("xm-redo").disabled = redoStack.length === 0;
     qAct("xm-add-child").disabled = !hasSelection;
     qAct("xm-add-sibling").disabled = !hasSelection || selectedJson === rootRaw;
+    qAct("xm-duplicate").disabled = !hasSelection || selectedJson === rootRaw;
     qAct("xm-rename").disabled = !hasSelection;
     qAct("xm-delete").disabled = !hasSelection || selectedJson === rootRaw;
     qAct("xm-note").disabled = !hasSelection;
@@ -722,6 +957,7 @@ export async function mountXmindViewer(
       fillInputEl.value = (hasSelection && normalizeHexColor(fillPropertyOf(selectedJson))) || "#ffffff";
     }
     qAct("xm-add-sheet").disabled = !editable || !Array.isArray(rawData);
+    qAct("xm-duplicate-sheet").disabled = !Array.isArray(rawData) || !rawData[sheetIndex];
     qAct("xm-rename-sheet").disabled = !Array.isArray(rawData) || !rawData[sheetIndex];
     qAct("xm-delete-sheet").disabled = !Array.isArray(rawData) || rawData.length <= 1;
   }
@@ -824,6 +1060,29 @@ export async function mountXmindViewer(
         list.push(newRaw);
       }
     }, { select: newRaw });
+  }
+
+  function duplicateSelectedTopic() {
+    if (!editable || !selectedJson) return;
+    const findParentRaw = (node, target) => {
+      if (!node) return null;
+      for (const child of node.children || []) {
+        if (child._raw === target) return node._raw || null;
+        const found = findParentRaw(child, target);
+        if (found) return found;
+      }
+      return null;
+    };
+    const parentRaw = findParentRaw(sheets[sheetIndex]?.root, selectedJson);
+    if (!parentRaw) return;
+    const clone = cloneTopicTree(selectedJson);
+    applyMutation(() => {
+      const ok = insertSiblingAfter(parentRaw, selectedJson, clone);
+      if (!ok) {
+        const list = childListOf(parentRaw, true);
+        list.push(clone);
+      }
+    }, { select: clone, reveal: true });
   }
 
   function deleteSelectedTopic() {
@@ -984,6 +1243,31 @@ export async function mountXmindViewer(
     };
     rawData.push(template);
     sheetIndex = rawData.length - 1;
+    rebuildSheetsFromRaw();
+    selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    collapsed = new Set();
+    searchCurrent = null;
+    refreshSearchForDataChange();
+    renderSheet();
+    fitWidth();
+    onDirty?.();
+  }
+
+  function duplicateCurrentSheet() {
+    if (!editable || !Array.isArray(rawData) || !rawData[sheetIndex]) return;
+    undoStack.push(JSON.stringify(rawData));
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    const source = rawData[sheetIndex];
+    const baseTitle = String(source.title || sheets[sheetIndex]?.title || `Sheet ${sheetIndex + 1}`).trim();
+    const clone = JSON.parse(JSON.stringify(source));
+    clone.id = newTopicId();
+    clone.title = `${baseTitle} (${t("副本", "copy")})`;
+    if (clone.rootTopic && typeof clone.rootTopic === "object") {
+      clone.rootTopic = cloneTopicTree(clone.rootTopic);
+    }
+    rawData.splice(sheetIndex + 1, 0, clone);
+    sheetIndex += 1;
     rebuildSheetsFromRaw();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
     collapsed = new Set();
@@ -1279,6 +1563,11 @@ export async function mountXmindViewer(
       toggleSelectedCollapse();
       return;
     }
+    if (!typing && mod && !event.altKey && !event.shiftKey && key === "d" && !activeModal) {
+      event.preventDefault();
+      duplicateSelectedTopic();
+      return;
+    }
     if (mod && key === "s") {
       // Orca's native save shortcut emits editor.flush, which commits and syncs.
       return;
@@ -1521,6 +1810,8 @@ export async function mountXmindViewer(
     }
     applyZoom();
     updateEditButtons();
+    updateExportControls();
+    updateHint();
     updateSearchUi();
   }
 
@@ -1543,6 +1834,7 @@ export async function mountXmindViewer(
   qAct("xm-redo").addEventListener("click", () => redo());
   qAct("xm-add-child").addEventListener("click", () => addChildTopic());
   qAct("xm-add-sibling").addEventListener("click", () => addSiblingTopic());
+  qAct("xm-duplicate").addEventListener("click", () => duplicateSelectedTopic());
   qAct("xm-rename").addEventListener("click", () => renameSelectedTopic());
   qAct("xm-delete").addEventListener("click", () => deleteSelectedTopic());
   qAct("xm-note").addEventListener("click", () => editSelectedNotes());
@@ -1554,8 +1846,10 @@ export async function mountXmindViewer(
   fillInputEl.addEventListener("change", () => setSelectedFill(fillInputEl.value));
   qAct("xm-fill-reset").addEventListener("click", () => clearSelectedFill());
   qAct("xm-add-sheet").addEventListener("click", () => addSheet());
+  qAct("xm-duplicate-sheet").addEventListener("click", () => duplicateCurrentSheet());
   qAct("xm-rename-sheet").addEventListener("click", () => renameCurrentSheet());
   qAct("xm-delete-sheet").addEventListener("click", () => deleteCurrentSheet());
+  qAct("xm-export-md").addEventListener("click", () => void exportCurrentSheetMarkdown());
   qAct("xm-save").addEventListener("click", () => {
     commitPendingEdits();
     onSaveRequest?.();
@@ -1667,8 +1961,13 @@ export async function mountXmindViewer(
       window.addEventListener("keydown", onKeyDown);
       keyListenerAttached = true;
     }
+    void refreshDocumentBaseName();
     const cleanup = () => {
       disposed = true;
+      if (exportNoticeTimer) {
+        clearTimeout(exportNoticeTimer);
+        exportNoticeTimer = 0;
+      }
       offLanguage();
       closeEditorModal();
       if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
@@ -1712,6 +2011,7 @@ export async function mountXmindViewer(
       };
     }
   } catch (err) {
+    updateExportControls();
     const message = err instanceof Error ? err.message : String(err);
     statusEl.dataset.state = "error";
     statusEl.textContent = `${t("无法打开 XMind 文件。", "Unable to open XMind file.")}\n${message}`;

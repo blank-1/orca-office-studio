@@ -2,9 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLIPBOARD_PASTE_OFFSET,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  FONT_STYLE_BOLD,
+  FONT_STYLE_ITALIC,
+  fontSizeOfStyle,
+  fontStyleBits,
   remapClipboardCells,
   rewriteVertexShape,
+  setFontSizeStyle,
   shapeOfStyle,
+  toggleFontStyle,
 } from "./editor/drawio-ui.mjs";
 
 test("Draw.io shape presets rewrite only shape tokens and preserve styling", () => {
@@ -119,4 +127,49 @@ test("Draw.io clipboard preserves nested children and remaps their parent", () =
   assert.equal(child.parentId, group.id);
   assert.equal(child.geometry.x, 15);
   assert.equal(group.geometry.x, CLIPBOARD_PASTE_OFFSET);
+});
+
+test("Draw.io font style helper toggles bold/italic bits and preserves other tokens", () => {
+  const base = "rounded=1;whiteSpace=wrap;html=1;fontStyle=4;fillColor=#dae8fc;";
+  const bold = toggleFontStyle(base, FONT_STYLE_BOLD, true);
+  assert.equal(fontStyleBits(bold), 5);
+  assert.ok(bold.includes("fontStyle=5;"));
+  assert.ok(bold.includes("fillColor=#dae8fc;"));
+  assert.ok(bold.includes("rounded=1;"));
+  assert.ok(bold.includes("html=1;"));
+
+  const italic = toggleFontStyle(bold, FONT_STYLE_ITALIC, true);
+  assert.equal(fontStyleBits(italic), 7);
+
+  const toggled = toggleFontStyle(italic, FONT_STYLE_BOLD);
+  assert.equal(fontStyleBits(toggled), 6);
+
+  const cleared = toggleFontStyle(toggled, FONT_STYLE_ITALIC, false);
+  assert.equal(fontStyleBits(cleared), 4);
+
+  const fromEmpty = toggleFontStyle("text;html=1;", FONT_STYLE_BOLD);
+  assert.equal(fontStyleBits(fromEmpty), 1);
+  assert.ok(fromEmpty.startsWith("text;html=1;"));
+  assert.equal(fontStyleBits("plain;"), 0);
+  assert.equal(toggleFontStyle(base, 0, true), base);
+});
+
+test("Draw.io font size helper sets and clamps fontSize while preserving tokens", () => {
+  const base = "text;html=1;fontSize=14;fontColor=#111827;";
+  const next = setFontSizeStyle(base, 20);
+  assert.equal(fontSizeOfStyle(next), 20);
+  assert.ok(next.includes("fontSize=20;"));
+  assert.ok(!next.includes("fontSize=14"));
+  assert.ok(next.includes("html=1;"));
+  assert.ok(next.includes("fontColor=#111827;"));
+
+  assert.equal(fontSizeOfStyle(setFontSizeStyle(base, 100)), FONT_SIZE_MAX);
+  assert.equal(fontSizeOfStyle(setFontSizeStyle(base, 1)), FONT_SIZE_MIN);
+  assert.equal(fontSizeOfStyle(setFontSizeStyle(base, 13.6)), 14);
+  assert.equal(fontSizeOfStyle(setFontSizeStyle(base, "abc")), 14);
+
+  const added = setFontSizeStyle("rounded=0;fontStyle=1;", 18);
+  assert.ok(added.includes("fontStyle=1;"));
+  assert.equal(fontSizeOfStyle(added), 18);
+  assert.equal(fontSizeOfStyle("rounded=0;", 12), 12);
 });

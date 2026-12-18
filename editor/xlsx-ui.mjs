@@ -37,6 +37,15 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           <button data-act="valign-c" class="btn btn-icon icon-btn" title="单元格垂直居中">${ICONS.valignMiddle}</button>
           <button data-act="valign-b" class="btn btn-icon icon-btn" title="单元格底对齐">${ICONS.valignBottom}</button>
         </div>
+        <div class="toolbar-group">
+          <button data-act="bold" class="btn btn-icon" title="加粗"><b>B</b></button>
+          <button data-act="italic" class="btn btn-icon" title="斜体"><i>I</i></button>
+          <button data-act="underline" class="btn btn-icon" title="下划线"><u>U</u></button>
+          <input data-role="font-size" class="size-input" type="number" min="6" max="96" step="1" title="字号(pt)" />
+          <label class="toolbar-color" title="文字颜色"><input data-role="font-color" type="color" value="#000000" /></label>
+          <label class="toolbar-color" title="填充颜色"><input data-role="fill-color" type="color" value="#ffffff" /></label>
+          <button data-act="nofill" class="btn btn-icon icon-btn" title="无填充">${ICONS.noFill}</button>
+        </div>
         <span class="spacer"></span>
         <button data-act="find" class="btn btn-icon icon-btn" title="查找 (Ctrl+F)">${ICONS.find}</button>
         <button data-act="save" class="btn btn-primary" title="保存 (Ctrl+S)">保存</button>
@@ -80,6 +89,9 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   const searchBarEl = qRole("search-bar");
   const searchInputEl = qRole("search-input");
   const searchCountEl = qRole("search-count");
+  const fontSizeInputEl = qRole("font-size");
+  const fontColorInputEl = qRole("font-color");
+  const fillColorInputEl = qRole("fill-color");
 
   const st = {
     sheetIndex: Math.max(0, Math.min(initialSheetIndex, Math.max(0, wb.sheetCount - 1))),
@@ -182,6 +194,26 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     input.select();
   }
 
+  function selectedCellStyle() {
+    return wb.getSheetData(st.sheetIndex)?.cells.get(`${st.selRow},${st.selCol}`)?.style || null;
+  }
+
+  function syncFormatControls(style = selectedCellStyle()) {
+    const font = style?.font || null;
+    for (const a of ["bold", "italic", "underline", "nofill"]) qAct(a).disabled = readOnly;
+    fontSizeInputEl.disabled = readOnly;
+    fontColorInputEl.disabled = readOnly;
+    fillColorInputEl.disabled = readOnly;
+    qAct("bold").classList.toggle("active", Boolean(font?.bold));
+    qAct("italic").classList.toggle("active", Boolean(font?.italic));
+    qAct("underline").classList.toggle("active", Boolean(font?.underline));
+    fontSizeInputEl.value = font?.sizePt ? String(font.sizePt) : "";
+    fontColorInputEl.value =
+      font?.color && /^#[0-9a-fA-F]{6}$/.test(font.color) ? font.color : "#000000";
+    fillColorInputEl.value =
+      style?.fill && /^#[0-9a-fA-F]{6}$/.test(style.fill) ? style.fill : "#ffffff";
+  }
+
   function selectCell(r, c) {
     const data = wb.getSheetData(st.sheetIndex);
     if (!data) return;
@@ -190,6 +222,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     const cell = data.cells.get(`${st.selRow},${st.selCol}`);
     cellRefEl.textContent = formatCellRef(st.selRow, st.selCol);
     formulaInputEl.value = cell?.raw || "";
+    syncFormatControls(cell?.style || null);
     for (const td of gridWrapEl.querySelectorAll("td.selected")) td.classList.remove("selected");
     const target = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
     if (target) {
@@ -238,6 +271,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
 
     const data = wb.getSheetData(st.sheetIndex);
     if (!data) {
+      syncFormatControls(null);
       gridWrapEl.innerHTML = `<div class="status-view">${t("无法加载工作表。", "Unable to load sheet.")}</div>`;
       return;
     }
@@ -361,6 +395,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           if (cell.style?.fill) td.style.background = cell.style.fill;
           if (cell.style?.font?.bold) td.style.fontWeight = "700";
           if (cell.style?.font?.italic) td.style.fontStyle = "italic";
+          if (cell.style?.font?.underline) td.style.textDecoration = "underline";
+          if (cell.style?.font?.sizePt) td.style.fontSize = `${cell.style.font.sizePt}pt`;
           if (cell.style?.font?.color) td.style.color = cell.style.font.color;
           if (cell.style?.align) td.style.textAlign = cell.style.align;
           else if (/^-?\d+(\.\d+)?%?$/.test(cell.display)) td.style.textAlign = "right";
@@ -389,6 +425,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
 
     const curCell = data.cells.get(`${st.selRow},${st.selCol}`);
     cellRefEl.textContent = formatCellRef(st.selRow, st.selCol);
+    syncFormatControls(curCell?.style || null);
     if (document.activeElement !== formulaInputEl) {
       formulaInputEl.value = curCell?.raw || "";
     }
@@ -417,6 +454,45 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   qAct("valign-t").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "top" })));
   qAct("valign-c").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "center" })));
   qAct("valign-b").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "bottom" })));
+  function patchSelectedStyle(patch) {
+    return mutate(() => wb.setCellStyle(st.sheetIndex, st.selRow, st.selCol, patch));
+  }
+  qAct("bold").addEventListener("click", () => {
+    const font = selectedCellStyle()?.font;
+    patchSelectedStyle({ bold: !font?.bold });
+  });
+  qAct("italic").addEventListener("click", () => {
+    const font = selectedCellStyle()?.font;
+    patchSelectedStyle({ italic: !font?.italic });
+  });
+  qAct("underline").addEventListener("click", () => {
+    const font = selectedCellStyle()?.font;
+    patchSelectedStyle({ underline: !font?.underline });
+  });
+  fontSizeInputEl.addEventListener("change", () => {
+    const raw = fontSizeInputEl.value.trim();
+    const pt = Number(raw);
+    if (raw === "" || !Number.isFinite(pt)) {
+      render();
+      return;
+    }
+    patchSelectedStyle({ fontSizePt: pt });
+  });
+  fontColorInputEl.addEventListener("change", () => {
+    if (!/^#[0-9a-fA-F]{6}$/.test(fontColorInputEl.value)) {
+      render();
+      return;
+    }
+    patchSelectedStyle({ fontColor: fontColorInputEl.value });
+  });
+  fillColorInputEl.addEventListener("change", () => {
+    if (!/^#[0-9a-fA-F]{6}$/.test(fillColorInputEl.value)) {
+      render();
+      return;
+    }
+    patchSelectedStyle({ fillColor: fillColorInputEl.value });
+  });
+  qAct("nofill").addEventListener("click", () => patchSelectedStyle({ fillColor: "" }));
   qAct("sheet-add").addEventListener("click", () => {
     const idx = mutate(() => wb.addSheet());
     if (typeof idx === "number" && idx >= 0) { st.sheetIndex = idx; st.selRow = 0; st.selCol = 0; render(); }

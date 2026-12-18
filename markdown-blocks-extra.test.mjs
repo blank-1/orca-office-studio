@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderMarkdown } from "./editor/markdown-ui.mjs";
+import { findSourceMatches, renderMarkdown } from "./editor/markdown-ui.mjs";
 
 test("Markdown renders nested bullet, ordered and task lists with source line indices", () => {
   const source = [
@@ -63,6 +63,17 @@ test("Markdown renders safe angle-bracket autolinks and blocks unsafe schemes", 
   const code = renderMarkdown("`<https://example.com>`");
   assert.ok(!code.includes("<a "));
   assert.ok(code.includes("&lt;https://example.com&gt;"));
+});
+
+test("Markdown findSourceMatches matches literally, case-insensitively and without overlap", () => {
+  assert.deepEqual(findSourceMatches("a.b A.B axb", "a.b"), [0, 4]);
+  assert.deepEqual(findSourceMatches("a.*b a.*b", "a.*b"), [0, 5]);
+  assert.deepEqual(findSourceMatches("(x)[y]+?$^ (x)[y]+?$^", "(x)[y]+?$^"), [0, 11]);
+  assert.deepEqual(findSourceMatches("aaaa", "aa"), [0, 2]);
+  assert.deepEqual(findSourceMatches("Hello hello HELLO", "hello"), [0, 6, 12]);
+  assert.deepEqual(findSourceMatches("plain", ""), []);
+  assert.deepEqual(findSourceMatches("plain", "missing"), []);
+  assert.deepEqual(findSourceMatches(null, "x"), []);
 });
 
 test("Markdown escaped raw HTML throughout nested blocks", () => {

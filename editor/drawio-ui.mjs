@@ -121,6 +121,87 @@ export function shapeOfStyle(style) {
   return rounded ? "rounded" : "rect";
 }
 
+export const FONT_STYLE_BOLD = 1;
+export const FONT_STYLE_ITALIC = 2;
+export const FONT_SIZE_MIN = 8;
+export const FONT_SIZE_MAX = 72;
+
+function splitStyleTokens(style) {
+  const tokens = [];
+  for (const raw of String(style ?? "").split(";")) {
+    const token = raw.trim();
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+
+function styleNumberToken(style, key, fallback) {
+  const lower = String(key).toLowerCase();
+  for (const token of splitStyleTokens(style)) {
+    const eq = token.indexOf("=");
+    if (eq < 0) continue;
+    if (token.slice(0, eq).trim().toLowerCase() !== lower) continue;
+    const parsed = Number(token.slice(eq + 1).trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
+}
+
+function upsertStyleToken(style, key, value) {
+  const lower = key.toLowerCase();
+  const next = [];
+  let replaced = false;
+  for (const token of splitStyleTokens(style)) {
+    const eq = token.indexOf("=");
+    const tokenKey = (eq < 0 ? token : token.slice(0, eq)).trim().toLowerCase();
+    if (tokenKey === lower) {
+      if (!replaced) {
+        next.push(`${key}=${value}`);
+        replaced = true;
+      }
+      continue;
+    }
+    next.push(token);
+  }
+  if (!replaced) next.push(`${key}=${value}`);
+  return next.length ? `${next.join(";")};` : "";
+}
+
+/** Read the mxGraph fontStyle bitmask (1=bold, 2=italic, ...) from a cell style. */
+export function fontStyleBits(style) {
+  return styleNumberToken(style, "fontStyle", 0);
+}
+
+/** Read the effective mxGraph fontSize from a cell style string. */
+export function fontSizeOfStyle(style, fallback = 12) {
+  return styleNumberToken(style, "fontSize", fallback);
+}
+
+/**
+ * Set or toggle one mxGraph fontStyle bit (1=bold, 2=italic) while preserving
+ * every other style token and unrelated fontStyle bits. Omit `enabled` to toggle.
+ */
+export function toggleFontStyle(style, bit, enabled) {
+  const mask = Number(bit) & (FONT_STYLE_BOLD | FONT_STYLE_ITALIC);
+  if (!mask) return String(style ?? "");
+  const current = fontStyleBits(style);
+  const next =
+    typeof enabled === "boolean"
+      ? enabled
+        ? current | mask
+        : current & ~mask
+      : current ^ mask;
+  return upsertStyleToken(style, "fontStyle", String(next));
+}
+
+/** Set the mxGraph fontSize token, clamped to the supported 8–72 pt range. */
+export function setFontSizeStyle(style, size) {
+  const numeric = Number(size);
+  if (!Number.isFinite(numeric)) return String(style ?? "");
+  const clamped = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(numeric)));
+  return upsertStyleToken(style, "fontSize", String(clamped));
+}
+
 function cloneSnapshotValue(value) {
   if (value == null || typeof value !== "object") return value;
   if (typeof value.cloneNode === "function") return value.cloneNode(true);
@@ -563,6 +644,8 @@ export async function mountDrawioViewer(
           <button data-act="drawio-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="drawio-fit" class="btn btn-icon icon-btn" title="适应窗口">${ICONS.fit}</button>
           <button data-act="drawio-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
+          <span data-role="drawio-zoom" class="meta-text">100%</span>
+          <button data-act="drawio-zoom-reset" class="btn" title="重置缩放">100%</button>
         </div>
         <div class="toolbar-group" data-role="drawio-export-group">
           <button data-act="drawio-export-svg" class="btn" disabled>${ICONS.download} SVG</button>
@@ -585,6 +668,9 @@ export async function mountDrawioViewer(
           <label class="toolbar-color" title="填充颜色"><input type="color" data-role="drawio-fill" value="#dae8fc" /></label>
           <label class="toolbar-color" title="文字颜色"><input type="color" data-role="drawio-font" value="#111827" /></label>
           <label class="toolbar-color" title="边框颜色"><input type="color" data-role="drawio-stroke" value="#6c8ebf" /></label>
+          <button data-act="drawio-bold" class="btn btn-icon icon-btn" title="加粗"><b>B</b></button>
+          <button data-act="drawio-italic" class="btn btn-icon icon-btn" title="斜体"><i>I</i></button>
+          <input type="number" data-role="drawio-font-size" class="size-input" min="8" max="72" step="1" value="12" title="字号(pt)" />
           <button data-act="drawio-align-left" class="btn btn-icon icon-btn" title="左对齐">${ICONS.alignLeft}</button>
           <button data-act="drawio-align-center" class="btn btn-icon icon-btn" title="水平居中">${ICONS.alignCenter}</button>
           <button data-act="drawio-align-right" class="btn btn-icon icon-btn" title="右对齐">${ICONS.alignRight}</button>
@@ -619,6 +705,8 @@ export async function mountDrawioViewer(
   const fillInputEl = rootEl.querySelector('[data-role="drawio-fill"]');
   const fontInputEl = rootEl.querySelector('[data-role="drawio-font"]');
   const strokeInputEl = rootEl.querySelector('[data-role="drawio-stroke"]');
+  const fontSizeInputEl = rootEl.querySelector('[data-role="drawio-font-size"]');
+  const zoomEl = rootEl.querySelector('[data-role="drawio-zoom"]');
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let disposed = false;
@@ -796,22 +884,50 @@ export async function mountDrawioViewer(
     return "";
   }
 
-  function syncColorInputs(cell) {
+  function selectableSelection(selection) {
+    const cells = Array.isArray(selection) ? selection : [selection];
+    return cells.filter(
+      (cell) =>
+        cell &&
+        model &&
+        !model.isLayer(cell) &&
+        cell !== model.getRoot() &&
+        (model.isVertex(cell) || model.isEdge(cell)),
+    );
+  }
+
+  function styleOfCell(cell) {
+    return cell?.getStyle?.() ?? cell?.style ?? "";
+  }
+
+  function syncColorInputs(selection) {
+    const cells = selectableSelection(selection);
+    const vertex = cells.find((cell) => model.isVertex(cell)) || null;
+    const first = cells[0] || null;
     if (fillInputEl) {
-      fillInputEl.disabled = !cell;
-      const fill = parseStyleColor(cell, "fillColor");
+      fillInputEl.disabled = !vertex;
+      const fill = parseStyleColor(vertex, "fillColor");
       if (fill) fillInputEl.value = fill;
     }
     if (fontInputEl) {
-      fontInputEl.disabled = !cell;
-      const font = parseStyleColor(cell, "fontColor");
+      fontInputEl.disabled = !first;
+      const font = parseStyleColor(first, "fontColor");
       if (font) fontInputEl.value = font;
     }
     if (strokeInputEl) {
-      strokeInputEl.disabled = !cell;
+      strokeInputEl.disabled = !first;
       // strokeColor may be "none"/"transparent"/a named color; keep the last hex value then.
-      const stroke = parseStyleColor(cell, "strokeColor");
+      const stroke = parseStyleColor(first, "strokeColor");
       if (stroke) strokeInputEl.value = stroke;
+    }
+    if (fontSizeInputEl) {
+      fontSizeInputEl.disabled = !first;
+      if (first) {
+        const size = fontSizeOfStyle(styleOfCell(first), 12);
+        fontSizeInputEl.value = String(
+          Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(size))),
+        );
+      }
     }
   }
 
@@ -1009,7 +1125,7 @@ export async function mountDrawioViewer(
       qAct("drawio-connect").title = connectSourceId
         ? t("取消连接", "Cancel connect")
         : t("连接图形", "Connect shapes");
-      qAct("drawio-duplicate").disabled = !isVertex;
+      qAct("drawio-duplicate").disabled = !selectedVertices.length;
       for (const preset of SHAPE_PRESETS) {
         const shapeBtn = qAct(`drawio-shape-${preset}`);
         if (!shapeBtn) continue;
@@ -1046,7 +1162,20 @@ export async function mountDrawioViewer(
       qAct("drawio-page-down").disabled = !canReorder || pageIndex >= pages.length - 1;
       qAct("drawio-page-down").title = t("下移页面", "Move page down");
       qAct("drawio-delete-page").disabled = !originalRootIsMxfile || pages.length <= 1;
-      syncColorInputs(selectedVertices[0] || (isVertex ? cell : null));
+      const firstTextCell = selectableSelection(selection)[0] || null;
+      const firstFontBits = fontStyleBits(styleOfCell(firstTextCell));
+      for (const [name, bit] of [
+        ["drawio-bold", FONT_STYLE_BOLD],
+        ["drawio-italic", FONT_STYLE_ITALIC],
+      ]) {
+        const button = qAct(name);
+        if (!button) continue;
+        button.disabled = !firstTextCell;
+        const active = Boolean(firstTextCell && (firstFontBits & bit) === bit);
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      syncColorInputs(selection);
     }
     updateHint();
   }
@@ -1078,9 +1207,57 @@ export async function mountDrawioViewer(
 
   function applyColorStyle(styleKey, value) {
     if (!editable || !graph || !model || !styleKey || !value) return;
-    const cells = (graph.getSelectionCells() || []).filter((cell) => cell && model.isVertex(cell));
+    const isFill = styleKey === (window.mxConstants?.STYLE_FILLCOLOR || "fillColor");
+    const cells = (graph.getSelectionCells() || []).filter((cell) => {
+      if (!cell || model.isLayer(cell) || cell === model.getRoot()) return false;
+      return isFill ? model.isVertex(cell) : model.isVertex(cell) || model.isEdge(cell);
+    });
     if (!cells.length) return;
     graph.setCellStyles(styleKey, value, cells);
+  }
+
+  function textStyleTargets() {
+    return selectableSelection(graph?.getSelectionCells?.() || []);
+  }
+
+  function applyFontBit(bit) {
+    if (!editable || !graph || !model) return;
+    const cells = textStyleTargets();
+    if (!cells.length) return;
+    const firstBits = fontStyleBits(styleOfCell(cells[0]));
+    const enabled = (firstBits & bit) !== bit;
+    model.beginUpdate();
+    try {
+      for (const cell of cells) {
+        const current = styleOfCell(cell);
+        const next = toggleFontStyle(current, bit, enabled);
+        if (next !== current) model.setStyle(cell, next);
+      }
+    } finally {
+      model.endUpdate();
+    }
+    updateToolbar();
+  }
+
+  function applyFontSize() {
+    if (!editable || !graph || !model || !fontSizeInputEl) return;
+    const size = Number(fontSizeInputEl.value);
+    const cells = textStyleTargets();
+    if (!cells.length || !Number.isFinite(size)) {
+      updateToolbar();
+      return;
+    }
+    model.beginUpdate();
+    try {
+      for (const cell of cells) {
+        const current = styleOfCell(cell);
+        const next = setFontSizeStyle(current, size);
+        if (next !== current) model.setStyle(cell, next);
+      }
+    } finally {
+      model.endUpdate();
+    }
+    updateToolbar();
   }
 
   function reloadPageViewer() {
@@ -1230,6 +1407,13 @@ export async function mountDrawioViewer(
 
   function setupEditing() {
     if (!graph || !model) return;
+    const view = graph.view;
+    if (view && typeof view.addListener === "function" && window.mxEvent?.SCALE) {
+      view.addListener(window.mxEvent.SCALE, () => {
+        if (!disposed) updateZoomIndicator();
+      });
+    }
+    updateZoomIndicator();
     graph.setEnabled(editable);
     if (!editable) {
       updateToolbar();
@@ -1376,24 +1560,14 @@ export async function mountDrawioViewer(
 
   function duplicateSelected() {
     if (!editable || !graph || !model) return;
-    const cell = graph.getSelectionCell();
-    if (!cell || !model.isVertex(cell)) return;
-    const parent = model.getParent(cell);
-    const clone = graph.cloneCell(cell);
-    clone.id = nextCellId();
-    const geo = graph.getCellGeometry(clone);
-    model.beginUpdate();
-    try {
-      if (geo) {
-        geo.x = (Number(geo.x) || 0) + 24;
-        geo.y = (Number(geo.y) || 0) + 24;
-        model.setGeometry(clone, geo);
-      }
-      model.add(parent, clone);
-      graph.setSelectionCell(clone);
-    } finally {
-      model.endUpdate();
-    }
+    if (!window.mxCell || !window.mxGeometry || !window.mxPoint) return;
+    const selection = graph.getSelectionCells() || [];
+    if (!selection.some((cell) => cell && model.isVertex(cell))) return;
+    const snapshot = snapshotSelectionForClipboard();
+    if (!snapshot.length) return;
+    const remapped = remapClipboardCells(snapshot, nextUniquePasteCellId, CLIPBOARD_PASTE_OFFSET);
+    if (!remapped.length) return;
+    insertClipboardSnapshots(remapped);
     updateToolbar();
   }
 
@@ -1531,13 +1705,10 @@ export async function mountDrawioViewer(
     return true;
   }
 
-  function pasteClipboard() {
-    if (!editable || !graph || !model || !clipboard?.length) return false;
-    if (!window.mxCell || !window.mxGeometry || !window.mxPoint) return false;
-    const remapped = remapClipboardCells(clipboard, nextUniquePasteCellId, CLIPBOARD_PASTE_OFFSET);
-    if (!remapped.length) return false;
+  function insertClipboardSnapshots(remapped) {
+    if (!graph || !model || !window.mxCell || !window.mxGeometry || !window.mxPoint) return [];
     const defaultParent = graph.getDefaultParent() || model.getRoot();
-    if (!defaultParent) return false;
+    if (!defaultParent) return [];
     const clonesById = new Map();
     const clones = [];
     connectSourceId = null;
@@ -1574,6 +1745,15 @@ export async function mountDrawioViewer(
     } finally {
       model.endUpdate();
     }
+    return clones;
+  }
+
+  function pasteClipboard() {
+    if (!editable || !graph || !model || !clipboard?.length) return false;
+    if (!window.mxCell || !window.mxGeometry || !window.mxPoint) return false;
+    const remapped = remapClipboardCells(clipboard, nextUniquePasteCellId, CLIPBOARD_PASTE_OFFSET);
+    if (!remapped.length) return false;
+    const clones = insertClipboardSnapshots(remapped);
     updateToolbar();
     return clones.length > 0;
   }
@@ -1629,12 +1809,26 @@ export async function mountDrawioViewer(
     onDirty?.();
   }
 
+  function updateZoomIndicator() {
+    if (!zoomEl) return;
+    const scale = Number(graph?.view?.scale);
+    const percent = Number.isFinite(scale) && scale > 0 ? Math.round(scale * 100) : 100;
+    zoomEl.textContent = `${percent}%`;
+  }
+
   function zoomIn() {
     graph?.zoomIn?.();
+    updateZoomIndicator();
   }
 
   function zoomOut() {
     graph?.zoomOut?.();
+    updateZoomIndicator();
+  }
+
+  function zoomReset() {
+    if (graph?.zoomTo) graph.zoomTo(1);
+    updateZoomIndicator();
   }
 
   function fitView() {
@@ -1648,6 +1842,7 @@ export async function mountDrawioViewer(
     } else {
       graph.fit?.();
     }
+    updateZoomIndicator();
   }
 
   function commitPendingEdits() {
@@ -1705,6 +1900,7 @@ export async function mountDrawioViewer(
 
   qAct("drawio-zoom-out").addEventListener("click", zoomOut);
   qAct("drawio-zoom-in").addEventListener("click", zoomIn);
+  qAct("drawio-zoom-reset").addEventListener("click", zoomReset);
   qAct("drawio-fit").addEventListener("click", fitView);
   qAct("drawio-undo").addEventListener("click", undo);
   qAct("drawio-redo").addEventListener("click", redo);
@@ -1717,6 +1913,9 @@ export async function mountDrawioViewer(
   qAct("drawio-duplicate").addEventListener("click", duplicateSelected);
   qAct("drawio-rename").addEventListener("click", renameSelected);
   qAct("drawio-delete").addEventListener("click", deleteSelected);
+  qAct("drawio-bold").addEventListener("click", () => applyFontBit(FONT_STYLE_BOLD));
+  qAct("drawio-italic").addEventListener("click", () => applyFontBit(FONT_STYLE_ITALIC));
+  fontSizeInputEl?.addEventListener("change", applyFontSize);
   qAct("drawio-align-left").addEventListener("click", () => alignSelection("left"));
   qAct("drawio-align-center").addEventListener("click", () => alignSelection("center"));
   qAct("drawio-align-right").addEventListener("click", () => alignSelection("right"));

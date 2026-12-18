@@ -4,15 +4,19 @@
  * into dedicated lossless OOXML editors and syncs binary bytes with Orca.
  */
 
-import { mountPptxEditor } from "./pptx-ui.mjs";
-import { mountDocxEditor } from "./docx-ui.mjs";
-import { mountXlsxEditor } from "./xlsx-ui.mjs";
-import { mountPdfViewer } from "./pdf-ui.mjs";
-import { mountXmindViewer } from "./xmind-ui.mjs";
-import { mountMarkdownEditor } from "./markdown-ui.mjs";
-import { mountDrawioViewer } from "./drawio-ui.mjs";
-import { mountExcalidrawViewer } from "./excalidraw-ui.mjs";
 import { applyI18n, getLang, initI18n, onLanguageChange, setLang, t } from "./i18n.mjs";
+
+// Load only the editor implementation and vendor payload needed by the opened format.
+const EDITOR_LOADERS = Object.freeze({
+  pptx: () => import("./pptx-ui.mjs").then((mod) => mod.mountPptxEditor),
+  docx: () => import("./docx-ui.mjs").then((mod) => mod.mountDocxEditor),
+  xlsx: () => import("./xlsx-ui.mjs").then((mod) => mod.mountXlsxEditor),
+  pdf: () => import("./pdf-ui.mjs").then((mod) => mod.mountPdfViewer),
+  xmind: () => import("./xmind-ui.mjs").then((mod) => mod.mountXmindViewer),
+  drawio: () => import("./drawio-ui.mjs").then((mod) => mod.mountDrawioViewer),
+  excalidraw: () => import("./excalidraw-ui.mjs").then((mod) => mod.mountExcalidrawViewer),
+  markdown: () => import("./markdown-ui.mjs").then((mod) => mod.mountMarkdownEditor),
+});
 
 const statusViewEl = document.getElementById("status-view");
 const modeRootEl = document.getElementById("mode-root");
@@ -237,15 +241,13 @@ async function handleDocument(doc) {
       onSaveRequest: () => void flushSync(),
     };
 
-    let nextEditor;
-    if (kind === "pptx") nextEditor = await mountPptxEditor(tempHost, mountOpts);
-    else if (kind === "docx") nextEditor = await mountDocxEditor(tempHost, mountOpts);
-    else if (kind === "xlsx") nextEditor = await mountXlsxEditor(tempHost, mountOpts);
-    else if (kind === "pdf") nextEditor = await mountPdfViewer(tempHost, mountOpts);
-    else if (kind === "xmind") nextEditor = await mountXmindViewer(tempHost, mountOpts);
-    else if (kind === "drawio") nextEditor = await mountDrawioViewer(tempHost, mountOpts);
-    else if (kind === "excalidraw") nextEditor = await mountExcalidrawViewer(tempHost, mountOpts);
-    else nextEditor = await mountMarkdownEditor(tempHost, mountOpts);
+    const loadMount = EDITOR_LOADERS[kind];
+    if (!loadMount) {
+      throw new Error(`No editor loader for format: ${kind}`);
+    }
+    const mountEditor = await loadMount();
+    if (seq !== hostState.loadSeq) return;
+    const nextEditor = await mountEditor(tempHost, mountOpts);
 
     if (seq !== hostState.loadSeq) {
       nextEditor.dispose();

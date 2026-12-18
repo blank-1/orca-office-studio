@@ -714,3 +714,156 @@ test("Excalidraw parser drops deleted elements and keeps files/appState", () => 
   assert.equal(scene.files.f1.dataURL, "data:image/png;base64,AAAA");
   assert.equal(scene.appState.viewBackgroundColor, "#ffffff");
 });
+
+test("XLSX cell formatting applies to one cell, preserves raw/formula, resets fill, and round-trips", async () => {
+  const zip = new JSZip();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`);
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Format" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  zip.file("xl/styles.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="1"><font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" applyAlignment="1"><alignment horizontal="center" vertical="bottom"/></xf></cellXfs>
+</styleSheet>`);
+  zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>Alpha</t></is></c><c r="B1" s="0" t="inlineStr"><is><t>Sibling</t></is></c></row>
+    <row r="2"><c r="A2"><f>SUM(B2:B3)</f><v>30</v></c><c r="B2"><v>10</v></c></row>
+    <row r="3"><c r="B3"><v>20</v></c></row>
+  </sheetData>
+</worksheet>`);
+
+  const wb = await XlsxWorkbook.load(await zip.generateAsync({ type: "uint8array" }), xmlCodec);
+  assert.equal(
+    wb.setCellStyle(0, 0, 0, {
+      bold: true,
+      italic: true,
+      underline: true,
+      fontSizePt: 18,
+      fontColor: "#ff0000",
+      fillColor: "#00ff00",
+    }),
+    true,
+  );
+  assert.equal(wb.setCellStyle(0, 1, 0, { bold: true, fillColor: "#ffff00" }), true);
+
+  let data = wb.getSheetData(0);
+  let a1 = data.cells.get("0,0");
+  assert.equal(a1.raw, "Alpha");
+  assert.equal(a1.display, "Alpha");
+  assert.equal(a1.style.font.bold, true);
+  assert.equal(a1.style.font.italic, true);
+  assert.equal(a1.style.font.underline, true);
+  assert.equal(a1.style.font.sizePt, 18);
+  assert.equal(a1.style.font.color, "#FF0000");
+  assert.equal(a1.style.fill, "#00FF00");
+  assert.equal(a1.style.align, "center");
+  assert.equal(a1.style.valign, "bottom");
+
+  const b1 = data.cells.get("0,1");
+  assert.equal(b1.style.font.bold, false);
+  assert.equal(b1.style.font.italic, false);
+  assert.equal(b1.style.font.underline, false);
+  assert.equal(b1.style.font.sizePt, 11);
+  assert.equal(b1.style.font.color, "#000000");
+  assert.equal(b1.style.fill, null);
+
+  const a2 = data.cells.get("1,0");
+  assert.equal(a2.raw, "=SUM(B2:B3)");
+  assert.equal(a2.display, "30");
+  assert.equal(a2.style.font.bold, true);
+  assert.equal(a2.style.font.italic, false);
+  assert.equal(a2.style.fill, "#FFFF00");
+
+  // Resetting fill keeps other cell style attributes and sibling formatting intact.
+  assert.equal(wb.setCellStyle(0, 0, 0, { fillColor: "" }), true);
+  data = wb.getSheetData(0);
+  a1 = data.cells.get("0,0");
+  assert.equal(a1.style.fill, null);
+  assert.equal(a1.style.font.bold, true);
+  assert.equal(a1.style.font.sizePt, 18);
+  assert.equal(a1.style.font.color, "#FF0000");
+  assert.equal(data.cells.get("1,0").style.fill, "#FFFF00");
+  assert.equal(data.cells.get("0,1").style.font.bold, false);
+
+  const reloaded = await XlsxWorkbook.load(await wb.exportBytes(), xmlCodec);
+  const rData = reloaded.getSheetData(0);
+  const rA1 = rData.cells.get("0,0");
+  assert.equal(rA1.raw, "Alpha");
+  assert.equal(rA1.style.font.bold, true);
+  assert.equal(rA1.style.font.italic, true);
+  assert.equal(rA1.style.font.underline, true);
+  assert.equal(rA1.style.font.sizePt, 18);
+  assert.equal(rA1.style.font.color, "#FF0000");
+  assert.equal(rA1.style.fill, null);
+  assert.equal(rA1.style.align, "center");
+  assert.equal(rA1.style.valign, "bottom");
+
+  const rA2 = rData.cells.get("1,0");
+  assert.equal(rA2.raw, "=SUM(B2:B3)");
+  assert.equal(rA2.display, "30");
+  assert.equal(rA2.style.font.bold, true);
+  assert.equal(rA2.style.font.italic, false);
+  assert.equal(rA2.style.fill, "#FFFF00");
+
+  const rB1 = rData.cells.get("0,1");
+  assert.equal(rB1.style.font.bold, false);
+  assert.equal(rB1.style.font.underline, false);
+  assert.equal(rB1.style.font.color, "#000000");
+  assert.equal(rB1.style.fill, null);
+});
+
+test("XLSX setCellStyle creates styles.xml when missing, clamps font size, and resets fill by id", async () => {
+  const zip = new JSZip();
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>X</t></is></c></row></sheetData>
+</worksheet>`);
+  const wb = await XlsxWorkbook.load(await zip.generateAsync({ type: "uint8array" }), xmlCodec);
+
+  assert.equal(wb.setCellStyle(0, 0, 0, { bold: true, fontSizePt: 200, fillColor: "#112233" }), true);
+  let cell = wb.getSheetData(0).cells.get("0,0");
+  assert.equal(cell.style.font.bold, true);
+  assert.equal(cell.style.font.sizePt, 96);
+  assert.equal(cell.style.fill, "#112233");
+
+  assert.equal(wb.setCellStyle(0, 0, 0, { fontSizePt: 1 }), true);
+  cell = wb.getSheetData(0).cells.get("0,0");
+  assert.equal(cell.style.font.sizePt, 6);
+  assert.equal(cell.style.font.bold, true);
+  assert.equal(cell.style.fill, "#112233");
+
+  const reloaded = await XlsxWorkbook.load(await wb.exportBytes(), xmlCodec);
+  const rCell = reloaded.getSheetData(0).cells.get("0,0");
+  assert.equal(rCell.display, "X");
+  assert.equal(rCell.style.font.bold, true);
+  assert.equal(rCell.style.font.sizePt, 6);
+  assert.equal(rCell.style.fill, "#112233");
+
+  assert.equal(reloaded.setCellStyle(0, 0, 0, { fillColor: null }), true);
+  const resetCell = reloaded.getSheetData(0).cells.get("0,0");
+  assert.equal(resetCell.style.fill, null);
+  assert.equal(resetCell.style.font.bold, true);
+  assert.equal(resetCell.display, "X");
+});

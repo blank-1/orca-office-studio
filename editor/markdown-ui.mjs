@@ -8,6 +8,25 @@
 import { ICONS } from "./icons.mjs";
 import { onLanguageChange, t } from "./i18n.mjs";
 
+/**
+ * Find literal, case-insensitive, non-overlapping matches of `query` in `text`.
+ * Returns the start index of each match. Exported for tests.
+ */
+export function findSourceMatches(text, query) {
+  const source = String(text ?? "");
+  const needle = String(query ?? "");
+  if (!needle) return [];
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matcher = new RegExp(escaped, "gi");
+  const matches = [];
+  let match;
+  while ((match = matcher.exec(source)) !== null) {
+    matches.push(match.index);
+    matcher.lastIndex = match.index + Math.max(1, match[0].length);
+  }
+  return matches;
+}
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, "&amp;")
@@ -339,6 +358,8 @@ export async function mountMarkdownEditor(
           <button data-md="strike" class="btn btn-icon" title="删除线"><s>S</s></button>
           <button data-md="h1" class="btn btn-icon" title="标题 1">H1</button>
           <button data-md="h2" class="btn btn-icon" title="标题 2">H2</button>
+          <button data-md="h3" class="btn btn-icon" title="标题 3">H3</button>
+          <button data-md="hr" class="btn btn-icon icon-btn" title="分割线">${ICONS.mdHr}</button>
           <button data-md="quote" class="btn btn-icon icon-btn" title="引用">${ICONS.mdQuote}</button>
         </div>
         <div class="divider"></div>
@@ -350,6 +371,7 @@ export async function mountMarkdownEditor(
           <button data-md="task" class="btn btn-icon icon-btn" title="任务列表">${ICONS.mdTask}</button>
           <button data-md="table" class="btn btn-icon icon-btn" title="表格">${ICONS.mdTable}</button>
           <button data-md="link" class="btn btn-icon icon-btn" title="链接">${ICONS.mdLink}</button>
+          <button data-md="image" class="btn btn-icon icon-btn" title="插入图片">${ICONS.mdImage}</button>
         </div>
         <span class="spacer"></span>
         <div class="toolbar-group md-view-group">
@@ -360,6 +382,18 @@ export async function mountMarkdownEditor(
         <div class="divider"></div>
         <button data-role="md-save" class="btn btn-primary" title="保存 (Ctrl+S)"${readOnly ? " disabled" : ""}>保存</button>
       </header>
+      <div data-role="md-search-bar" class="search-bar" hidden>
+        <input data-role="md-find" class="search-input" type="text" placeholder="查找…" title="查找" />
+        <span data-role="md-count" class="meta-text">0 / 0</span>
+        <button data-role="md-prev" class="btn btn-icon">‹</button>
+        <button data-role="md-next" class="btn btn-icon">›</button>
+        <input data-role="md-replace" class="search-input" type="text" placeholder="替换为…" title="替换为"${readOnly ? " disabled" : ""} />
+        <button data-role="md-replace-current" class="btn" title="替换"${readOnly ? " disabled" : ""}>替换</button>
+        <button data-role="md-replace-all" class="btn" title="全部替换"${readOnly ? " disabled" : ""}>全部替换</button>
+        <span data-role="md-status" class="meta-text" hidden></span>
+        <span class="spacer"></span>
+        <button data-role="md-search-close" class="btn btn-icon" title="关闭">✕</button>
+      </div>
       <div class="md-workspace" data-view-mode="split">
         <section class="md-pane md-edit-pane">
           <textarea data-role="md-textarea" class="md-textarea" spellcheck="false" placeholder="在此输入 Markdown…"${readOnly ? " readonly" : ""}></textarea>
@@ -380,6 +414,19 @@ export async function mountMarkdownEditor(
   const workspaceEl = rootEl.querySelector(".md-workspace");
   const viewButtons = [...rootEl.querySelectorAll("[data-md-view]")];
   const mdButtons = [...rootEl.querySelectorAll("[data-md]")];
+  const searchBarEl = rootEl.querySelector('[data-role="md-search-bar"]');
+  const findInputEl = rootEl.querySelector('[data-role="md-find"]');
+  const replaceInputEl = rootEl.querySelector('[data-role="md-replace"]');
+  const searchCountEl = rootEl.querySelector('[data-role="md-count"]');
+  const searchStatusEl = rootEl.querySelector('[data-role="md-status"]');
+  const prevMatchBtn = rootEl.querySelector('[data-role="md-prev"]');
+  const nextMatchBtn = rootEl.querySelector('[data-role="md-next"]');
+  const replaceCurrentBtn = rootEl.querySelector('[data-role="md-replace-current"]');
+  const replaceAllBtn = rootEl.querySelector('[data-role="md-replace-all"]');
+  const searchCloseBtn = rootEl.querySelector('[data-role="md-search-close"]');
+  let searchMatches = [];
+  let searchIndex = -1;
+  let replacedCount = 0;
 
   textareaEl.value = currentText;
 
@@ -465,6 +512,10 @@ export async function mountMarkdownEditor(
     currentText = textareaEl.value;
     updateMeta();
     schedulePreview();
+    if (!searchBarEl.hidden) {
+      refreshSearchMatches();
+      clearSearchStatus();
+    }
     onDirty?.();
   }
 
@@ -534,6 +585,24 @@ export async function mountMarkdownEditor(
       case "h2":
         prefixLines("## ");
         break;
+      case "h3":
+        prefixLines("### ");
+        break;
+      case "hr": {
+        const start = textareaEl.selectionStart ?? 0;
+        const end = textareaEl.selectionEnd ?? start;
+        const value = textareaEl.value;
+        const before = value.slice(0, start);
+        const after = value.slice(end);
+        const prefix =
+          before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
+        const suffix =
+          after && !after.startsWith("\n\n") ? (after.startsWith("\n") ? "\n" : "\n\n") : "";
+        textareaEl.setRangeText(`${prefix}---${suffix}`, start, end, "end");
+        textareaEl.focus();
+        handleInput();
+        break;
+      }
       case "quote":
         prefixLines("> ");
         break;
@@ -579,10 +648,197 @@ export async function mountMarkdownEditor(
         handleInput();
         break;
       }
+      case "image": {
+        const start = textareaEl.selectionStart ?? 0;
+        const end = textareaEl.selectionEnd ?? start;
+        const alt = textareaEl.value.slice(start, end) || t("图片描述", "alt text");
+        textareaEl.setRangeText(`![${alt}](https://)`, start, end, "end");
+        textareaEl.focus();
+        handleInput();
+        break;
+      }
       default:
         break;
     }
   }
+
+  function formatReplaceStatus(count) {
+    return t(
+      `已替换 ${count} 处`,
+      `Replaced ${count === 1 ? "1 match" : `${count} matches`}`,
+    );
+  }
+
+  function clearSearchStatus() {
+    replacedCount = 0;
+    searchStatusEl.hidden = true;
+    searchStatusEl.textContent = "";
+  }
+
+  function setReplaceStatus(count) {
+    replacedCount = count;
+    searchStatusEl.textContent = formatReplaceStatus(count);
+    searchStatusEl.hidden = false;
+  }
+
+  function updateSearchCount() {
+    searchCountEl.textContent = searchMatches.length
+      ? `${searchIndex + 1} / ${searchMatches.length}`
+      : "0 / 0";
+  }
+
+  function refreshSearchMatches() {
+    searchMatches = findSourceMatches(textareaEl.value, findInputEl.value);
+    if (!searchMatches.length) searchIndex = -1;
+    else if (searchIndex < 0) searchIndex = 0;
+    else if (searchIndex >= searchMatches.length) searchIndex = searchMatches.length - 1;
+    updateSearchCount();
+  }
+
+  function scrollSelectionIntoView(start) {
+    if (typeof getComputedStyle !== "function") return;
+    const viewHeight = textareaEl.clientHeight;
+    if (!viewHeight) return;
+    const linesBefore = textareaEl.value.slice(0, start).split("\n").length - 1;
+    const lineHeight = Number.parseFloat(getComputedStyle(textareaEl).lineHeight) || 20;
+    const lineTop = linesBefore * lineHeight;
+    const viewTop = textareaEl.scrollTop;
+    if (lineTop < viewTop) {
+      textareaEl.scrollTop = Math.max(0, lineTop - lineHeight);
+    } else if (lineTop + lineHeight > viewTop + viewHeight) {
+      textareaEl.scrollTop = Math.max(0, lineTop - viewHeight / 2);
+    }
+  }
+
+  function selectSearchMatch(index, focus) {
+    if (index < 0 || index >= searchMatches.length) return;
+    searchIndex = index;
+    if (workspaceEl.dataset.viewMode === "preview") setViewMode("split");
+    const start = searchMatches[index];
+    const end = start + findInputEl.value.length;
+    if (focus) textareaEl.focus();
+    textareaEl.setSelectionRange(start, end);
+    scrollSelectionIntoView(start);
+    updateSearchCount();
+  }
+
+  function stepSearch(delta) {
+    if (searchBarEl.hidden) return;
+    const wasActive = searchIndex >= 0 && searchIndex < searchMatches.length;
+    refreshSearchMatches();
+    if (!searchMatches.length) return;
+    let next;
+    if (!wasActive) next = delta > 0 ? 0 : searchMatches.length - 1;
+    else next = (searchIndex + delta + searchMatches.length) % searchMatches.length;
+    selectSearchMatch(next, true);
+  }
+
+  function openSearch() {
+    searchBarEl.hidden = false;
+    findInputEl.focus();
+    findInputEl.select();
+  }
+
+  function closeSearch() {
+    searchBarEl.hidden = true;
+    findInputEl.value = "";
+    replaceInputEl.value = "";
+    searchMatches = [];
+    searchIndex = -1;
+    clearSearchStatus();
+    updateSearchCount();
+    textareaEl.focus();
+  }
+
+  function replaceCurrentMatch() {
+    if (readOnly || searchBarEl.hidden) return;
+    const query = findInputEl.value;
+    if (!query) return;
+    refreshSearchMatches();
+    if (!searchMatches.length) return;
+    const replacement = replaceInputEl.value;
+    const selStart = textareaEl.selectionStart ?? 0;
+    const selEnd = textareaEl.selectionEnd ?? selStart;
+    let index = -1;
+    if (selEnd - selStart === query.length) {
+      const selectedIndex = searchMatches.indexOf(selStart);
+      if (selectedIndex >= 0) index = selectedIndex;
+    }
+    if (index < 0) index = searchIndex >= 0 ? searchIndex : 0;
+    const start = searchMatches[index];
+    textareaEl.setRangeText(replacement, start, start + query.length, "end");
+    textareaEl.focus();
+    handleInput();
+    const nextStart = start + replacement.length;
+    searchMatches = findSourceMatches(textareaEl.value, query);
+    if (!searchMatches.length) {
+      searchIndex = -1;
+      updateSearchCount();
+    } else {
+      let nextIndex = searchMatches.findIndex((matchStart) => matchStart >= nextStart);
+      if (nextIndex < 0) nextIndex = 0;
+      selectSearchMatch(nextIndex, true);
+    }
+    setReplaceStatus(1);
+  }
+
+  function replaceAllMatches() {
+    if (readOnly || searchBarEl.hidden) return;
+    const query = findInputEl.value;
+    if (!query) return;
+    const matches = findSourceMatches(textareaEl.value, query);
+    if (!matches.length) {
+      refreshSearchMatches();
+      return;
+    }
+    const replacement = replaceInputEl.value;
+    const value = textareaEl.value;
+    let next = "";
+    let last = 0;
+    for (const start of matches) {
+      next += value.slice(last, start) + replacement;
+      last = start + query.length;
+    }
+    next += value.slice(last);
+    textareaEl.setRangeText(next, 0, value.length, "preserve");
+    textareaEl.focus();
+    handleInput();
+    searchMatches = findSourceMatches(textareaEl.value, query);
+    searchIndex = searchMatches.length ? 0 : -1;
+    updateSearchCount();
+    if (searchIndex === 0) selectSearchMatch(0, true);
+    setReplaceStatus(matches.length);
+  }
+
+  findInputEl.addEventListener("input", () => {
+    clearSearchStatus();
+    searchIndex = 0;
+    refreshSearchMatches();
+    if (searchMatches.length) selectSearchMatch(0, false);
+  });
+  findInputEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      stepSearch(event.shiftKey ? -1 : 1);
+    }
+  });
+  prevMatchBtn.addEventListener("click", () => stepSearch(-1));
+  nextMatchBtn.addEventListener("click", () => stepSearch(1));
+  replaceCurrentBtn.addEventListener("click", replaceCurrentMatch);
+  replaceAllBtn.addEventListener("click", replaceAllMatches);
+  searchCloseBtn.addEventListener("click", closeSearch);
+  rootEl.addEventListener("keydown", (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && !event.altKey && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      openSearch();
+      return;
+    }
+    if (event.key === "Escape" && !searchBarEl.hidden) {
+      event.preventDefault();
+      closeSearch();
+    }
+  });
 
   for (const btn of mdButtons) {
     btn.addEventListener("click", () => handleFormat(btn.dataset.md));
@@ -702,11 +958,17 @@ export async function mountMarkdownEditor(
   const offLanguage = onLanguageChange(() => {
     updateMeta();
     updatePreview();
+    if (!searchStatusEl.hidden && replacedCount) {
+      searchStatusEl.textContent = formatReplaceStatus(replacedCount);
+    }
   });
 
   if (readOnly) {
     for (const btn of mdButtons) btn.disabled = true;
     saveBtn.disabled = true;
+    replaceInputEl.disabled = true;
+    replaceCurrentBtn.disabled = true;
+    replaceAllBtn.disabled = true;
   }
   updateMeta();
   updatePreview();

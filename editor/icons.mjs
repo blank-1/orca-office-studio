@@ -107,12 +107,16 @@ export const ICONS = {
   ),
   mdEdit: svg('<path d="M3 13h2.2l7.1-7.1-2.2-2.2L3 10.8V13ZM9.5 4.3l2.2 2.2M10.6 3.2a1.5 1.5 0 0 1 2.2 2.2l-.6.6-2.2-2.2.6-.6Z"/>'),
   mdHeading: svg('<path d="M3 3v10M9.5 3v10M3 8h6.5M12 5.5V13M12 5.5c.8-.4 1.4-.3 1.9 0"/>'),
+  mdImage: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.4" r="1.2"/><path d="m3.5 11.5 3.2-3.2 2.1 2.1 1.6-1.6 2.1 2.1"/>'),
+  mdHr: svg('<path d="M2.5 8h11M5 4.5h6M5 11.5h6"/>'),
   numberList: svg('<path d="M7 4h6.5M7 8h6.5M7 12h6.5M3 3.5l1-.7V6M2.6 6h2.2M3 9.3c1 0 1.6.4 1.6 1s-.6.9-1.3.9c.8 0 1.5.4 1.5 1.1s-.7 1.2-1.8 1.1"/>'),
 
   // PDF / XMind
   chevronLeft: svg('<path d="M10 3 5 8l5 5"/>'),
   chevronRight: svg('<path d="m6 3 5 5-5 5"/>'),
   rotate: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 1.8v3h-3"/>'),
+  rotateLeft: svg('<path d="M3 8a5 5 0 1 0 1.5-3.6M3 1.8v3h3"/>'),
+  rotateRight: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 1.8v3h-3"/>'),
   expandAll: svg('<path d="M8 2v4M6 4l2-2 2 2M8 14v-4M6 12l2 2 2-2M2.5 8h11"/>'),
   collapseAll: svg('<path d="M8 6V2M6 3.5 8 6l2-2.5M8 10v4M6 12.5 8 10l2 2.5M2.5 8h11"/>'),
   mdTable: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M2.5 9.5h11M6 3v10M10 3v10"/>'),

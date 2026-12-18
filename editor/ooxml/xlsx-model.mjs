@@ -25,6 +25,13 @@ import {
 export const NS_SS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const REL_TYPE_SHEET = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 const CT_SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+const MINIMAL_STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="${NS_SS}">
+  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+  <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs>
+</styleSheet>`;
 
 export function colIndexToLetters(col0) {
   let n = col0 + 1;
@@ -65,6 +72,67 @@ function parseRgbHex(raw) {
   if (clean.length === 8) return `#${clean.slice(2)}`;
   if (clean.length === 6) return `#${clean}`;
   return null;
+}
+
+/** Normalize #RRGGBB / RRGGBB (or existing ARGB) to OOXML ARGB `FFRRGGBB`. */
+function normalizeArgb(raw) {
+  if (typeof raw !== "string") return null;
+  const clean = raw.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{6}$/.test(clean)) return `FF${clean.toUpperCase()}`;
+  if (/^[0-9a-fA-F]{8}$/.test(clean)) return clean.toUpperCase();
+  return null;
+}
+
+const FONT_CHILD_ORDER = [
+  "b", "i", "strike", "condense", "extend", "outline", "shadow",
+  "u", "vertAlign", "sz", "color", "name", "family", "charset", "scheme",
+];
+
+function insertFontChild(doc, fontEl, el) {
+  const order = FONT_CHILD_ORDER.indexOf(localName(el));
+  if (order >= 0) {
+    for (const ch of children(fontEl)) {
+      const chOrder = FONT_CHILD_ORDER.indexOf(localName(ch));
+      if (chOrder > order) {
+        fontEl.insertBefore(el, ch);
+        return el;
+      }
+    }
+  }
+  fontEl.appendChild(el);
+  return el;
+}
+
+function setFontToggle(doc, fontEl, tag, enabled) {
+  const existing = child(fontEl, tag);
+  if (enabled) {
+    const el = existing || insertFontChild(doc, fontEl, createEl(doc, NS_SS, tag));
+    el.removeAttribute("val");
+  } else if (existing) {
+    fontEl.removeChild(existing);
+  }
+}
+
+function applyFontPatch(doc, fontEl, { patch, fontSizePt, fontColor }) {
+  if (patch.bold !== undefined) setFontToggle(doc, fontEl, "b", Boolean(patch.bold));
+  if (patch.italic !== undefined) setFontToggle(doc, fontEl, "i", Boolean(patch.italic));
+  if (patch.underline !== undefined) setFontToggle(doc, fontEl, "u", Boolean(patch.underline));
+
+  if (fontSizePt !== null) {
+    const szEl = child(fontEl, "sz") || insertFontChild(doc, fontEl, createEl(doc, NS_SS, "sz"));
+    szEl.setAttribute("val", String(fontSizePt));
+  }
+
+  if (patch.fontColor !== undefined) {
+    const existing = child(fontEl, "color");
+    if (patch.fontColor === null || patch.fontColor === "") {
+      if (existing) fontEl.removeChild(existing);
+    } else {
+      const colorEl = existing || insertFontChild(doc, fontEl, createEl(doc, NS_SS, "color"));
+      for (const a of ["theme", "tint", "indexed", "auto"]) colorEl.removeAttribute(a);
+      colorEl.setAttribute("rgb", fontColor);
+    }
+  }
 }
 
 function parseSharedStrings(ssDoc) {
@@ -108,9 +176,12 @@ function parseStyles(stylesDoc) {
     for (const f of children(fontsEl, "font")) {
       const colorEl = child(f, "color");
       const szEl = child(f, "sz");
+      const uEl = child(f, "u");
+      const uVal = uEl ? attr(uEl, "val") : null;
       fonts.push({
         bold: Boolean(child(f, "b")),
         italic: Boolean(child(f, "i")),
+        underline: Boolean(uEl) && uVal !== "none" && uVal !== "0",
         color: colorEl ? parseRgbHex(attr(colorEl, "rgb")) : null,
         sizePt: szEl ? numAttr(szEl, "val", null) : null,
       });
@@ -705,26 +776,16 @@ export class XlsxWorkbook {
     return true;
   }
 
-  setCellAlignment(sheetIndex, row0, col0, { horizontal, vertical } = {}) {
-    const meta = this.sheets[sheetIndex];
-    if (!meta || row0 < 0 || col0 < 0) return false;
-    const sheetDoc = this.xmlDocs.get(meta.path);
-    if (!sheetDoc) return false;
-
-    // Ensure xl/styles.xml exists
+  _ensureStylesDoc() {
     let stylesDoc = this.xmlDocs.get("xl/styles.xml");
     if (!stylesDoc) {
-      stylesDoc = this.parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="${NS_SS}">
-  <fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
-  <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
-  <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-  <cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs>
-</styleSheet>`);
+      stylesDoc = this.parseXml(MINIMAL_STYLES_XML);
       this.xmlDocs.set("xl/styles.xml", stylesDoc);
     }
+    return stylesDoc;
+  }
 
-    // Ensure cell exists
+  _ensureCell(sheetDoc, row0, col0) {
     let sheetData = child(sheetDoc.documentElement, "sheetData");
     if (!sheetData) {
       sheetData = createEl(sheetDoc, NS_SS, "sheetData");
@@ -744,6 +805,132 @@ export class XlsxWorkbook {
       cEl.setAttribute("r", targetRef);
       rowEl.appendChild(cEl);
     }
+    return cEl;
+  }
+
+  setCellStyle(sheetIndex, row0, col0, patch = {}) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || row0 < 0 || col0 < 0 || !patch || typeof patch !== "object") return false;
+    const sheetDoc = this.xmlDocs.get(meta.path);
+    if (!sheetDoc) return false;
+
+    const hasFontPatch =
+      patch.bold !== undefined ||
+      patch.italic !== undefined ||
+      patch.underline !== undefined ||
+      patch.fontSizePt !== undefined ||
+      patch.fontColor !== undefined;
+    const hasFillPatch = patch.fillColor !== undefined;
+    if (!hasFontPatch && !hasFillPatch) return false;
+
+    let fontColorValue = null;
+    if (patch.fontColor !== undefined && patch.fontColor !== null && patch.fontColor !== "") {
+      fontColorValue = normalizeArgb(patch.fontColor);
+      if (!fontColorValue) return false;
+    }
+    const resetFill = patch.fillColor === "" || patch.fillColor === null;
+    let fillColorValue = null;
+    if (hasFillPatch && !resetFill) {
+      fillColorValue = normalizeArgb(patch.fillColor);
+      if (!fillColorValue) return false;
+    }
+    let fontSizePt = null;
+    if (patch.fontSizePt !== undefined) {
+      const n = Number(patch.fontSizePt);
+      if (!Number.isFinite(n)) return false;
+      fontSizePt = Math.min(96, Math.max(6, n));
+    }
+
+    const stylesDoc = this._ensureStylesDoc();
+    const cEl = this._ensureCell(sheetDoc, row0, col0);
+    const root = stylesDoc.documentElement;
+
+    let cellXfs = child(root, "cellXfs");
+    if (!cellXfs) {
+      cellXfs = createEl(stylesDoc, NS_SS, "cellXfs");
+      root.appendChild(cellXfs);
+    }
+    const xfsList = children(cellXfs, "xf");
+    const curStyleIdx = numAttr(cEl, "s", 0) || 0;
+    const baseXf = xfsList[curStyleIdx] || xfsList[0] || null;
+    const newXf = baseXf ? baseXf.cloneNode(true) : createEl(stylesDoc, NS_SS, "xf");
+    if (!baseXf) {
+      newXf.setAttribute("numFmtId", "0");
+      newXf.setAttribute("fontId", "0");
+      newXf.setAttribute("fillId", "0");
+      newXf.setAttribute("borderId", "0");
+    }
+
+    if (hasFontPatch) {
+      let fontsEl = child(root, "fonts");
+      if (!fontsEl) {
+        fontsEl = createEl(stylesDoc, NS_SS, "fonts");
+        root.insertBefore(fontsEl, root.firstChild || null);
+      }
+      const fontList = children(fontsEl, "font");
+      const baseFontId = numAttr(newXf, "fontId", 0) || 0;
+      const baseFont = fontList[baseFontId] || fontList[0] || null;
+      const newFont = baseFont ? baseFont.cloneNode(true) : createEl(stylesDoc, NS_SS, "font");
+      if (!baseFont) {
+        const sz = insertFontChild(stylesDoc, newFont, createEl(stylesDoc, NS_SS, "sz"));
+        sz.setAttribute("val", "11");
+      }
+      applyFontPatch(stylesDoc, newFont, { patch, fontSizePt, fontColor: fontColorValue });
+      fontsEl.appendChild(newFont);
+      const newFontId = fontList.length;
+      fontsEl.setAttribute("count", String(newFontId + 1));
+      newXf.setAttribute("fontId", String(newFontId));
+      newXf.setAttribute("applyFont", "1");
+    }
+
+    if (hasFillPatch) {
+      if (resetFill) {
+        newXf.setAttribute("fillId", "0");
+      } else {
+        let fillsEl = child(root, "fills");
+        if (!fillsEl) {
+          fillsEl = createEl(stylesDoc, NS_SS, "fills");
+          const bordersEl = child(root, "borders");
+          root.insertBefore(fillsEl, bordersEl || null);
+        }
+        const fillList = children(fillsEl, "fill");
+        const newFill = createEl(stylesDoc, NS_SS, "fill");
+        const pat = createEl(stylesDoc, NS_SS, "patternFill");
+        pat.setAttribute("patternType", "solid");
+        const fg = createEl(stylesDoc, NS_SS, "fgColor");
+        fg.setAttribute("rgb", fillColorValue);
+        const bg = createEl(stylesDoc, NS_SS, "bgColor");
+        bg.setAttribute("indexed", "64");
+        pat.appendChild(fg);
+        pat.appendChild(bg);
+        newFill.appendChild(pat);
+        fillsEl.appendChild(newFill);
+        const newFillId = fillList.length;
+        fillsEl.setAttribute("count", String(newFillId + 1));
+        newXf.setAttribute("fillId", String(newFillId));
+      }
+      newXf.setAttribute("applyFill", "1");
+    }
+
+    cellXfs.appendChild(newXf);
+    cellXfs.setAttribute("count", String(xfsList.length + 1));
+    cEl.setAttribute("s", String(xfsList.length));
+
+    this.styles = parseStyles(stylesDoc);
+    this.dirtyParts.add("xl/styles.xml");
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  setCellAlignment(sheetIndex, row0, col0, { horizontal, vertical } = {}) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || row0 < 0 || col0 < 0) return false;
+    const sheetDoc = this.xmlDocs.get(meta.path);
+    if (!sheetDoc) return false;
+
+    // Ensure xl/styles.xml exists
+    const stylesDoc = this._ensureStylesDoc();
+    const cEl = this._ensureCell(sheetDoc, row0, col0);
 
     let cellXfs = child(stylesDoc.documentElement, "cellXfs");
     if (!cellXfs) {
