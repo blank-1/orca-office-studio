@@ -22,6 +22,18 @@ function safeUrl(url) {
   return "#";
 }
 
+function decodeHtmlEntities(s) {
+  return String(s)
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/&amp;/g, "&");
+}
+
+// Only inline raster data URIs are previewed; SVG data URIs stay textual (XSS risk).
+const DATA_RASTER_IMAGE_RE = /^data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/]+={0,2}$/i;
+const HTTP_IMAGE_RE = /^https?:\/\/[^\s"'<>\u0000]+$/i;
+
 function inlineMarkdown(raw) {
   const code = [];
   let s = escapeHtml(raw);
@@ -29,9 +41,24 @@ function inlineMarkdown(raw) {
     code.push(`<code>${body}</code>`);
     return `\u0000${code.length - 1}\u0000`;
   });
-  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, alt) => {
-    return `<span class="md-image">[${t("图片", "image")}${alt ? `: ${alt}` : ""}]</span>`;
-  });
+  s = s.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
+    (_, altEscaped, urlEscaped) => {
+      const alt = decodeHtmlEntities(altEscaped);
+      const url = decodeHtmlEntities(urlEscaped);
+      const label = `[${t("图片", "image")}${alt ? `: ${alt}` : ""}]`;
+      let html;
+      if (DATA_RASTER_IMAGE_RE.test(url)) {
+        html = `<img class="md-image md-image-inline" src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" loading="lazy">`;
+      } else if (HTTP_IMAGE_RE.test(url)) {
+        html = `<a class="md-image md-image-link" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`;
+      } else {
+        html = `<span class="md-image">${escapeHtml(label)}</span>`;
+      }
+      code.push(html);
+      return `\u0000${code.length - 1}\u0000`;
+    },
+  );
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, label, url) => {
     const href = safeUrl(url);
     const external = /^https?:/i.test(href);
@@ -275,11 +302,34 @@ export async function mountMarkdownEditor(
     metaEl.textContent = t(`${value.length} 字符`, `${value.length} chars`);
   }
 
-  function updatePreview() {
-    previewEl.innerHTML = renderMarkdown(textareaEl.value, { interactive: !readOnly });
+  let previewFrame = 0;
+  let scrollSyncFrame = 0;
+  let scrollEchoFrame = 0;
+  let scrollSyncSource = null;
+  let scrollEchoTarget = null;
+
+  function guardScrollEcho(target) {
+    scrollEchoTarget = target;
+    if (scrollEchoFrame) cancelAnimationFrame(scrollEchoFrame);
+    scrollEchoFrame = requestAnimationFrame(() => {
+      scrollEchoFrame = 0;
+      scrollEchoTarget = null;
+    });
   }
 
-  let previewFrame = 0;
+  function updatePreview() {
+    const previousRange = previewEl.scrollHeight - previewEl.clientHeight;
+    const ratio = previousRange > 0 ? previewEl.scrollTop / previousRange : 0;
+    previewEl.innerHTML = renderMarkdown(textareaEl.value, { interactive: !readOnly });
+    if (ratio <= 0) return;
+    const nextRange = previewEl.scrollHeight - previewEl.clientHeight;
+    if (nextRange <= 0) return;
+    const nextTop = Math.round(ratio * nextRange);
+    if (Math.abs(previewEl.scrollTop - nextTop) < 1) return;
+    guardScrollEcho(previewEl);
+    previewEl.scrollTop = nextTop;
+  }
+
   function schedulePreview() {
     if (previewFrame) return;
     previewFrame = requestAnimationFrame(() => {
@@ -287,6 +337,42 @@ export async function mountMarkdownEditor(
       updatePreview();
     });
   }
+
+  function applyScrollSync() {
+    scrollSyncFrame = 0;
+    const source = scrollSyncSource;
+    scrollSyncSource = null;
+    if (!source || workspaceEl.dataset.viewMode !== "split") return;
+    const target = source === textareaEl ? previewEl : textareaEl;
+    const sourceRange = source.scrollHeight - source.clientHeight;
+    const targetRange = target.scrollHeight - target.clientHeight;
+    if (sourceRange <= 0 || targetRange <= 0) return;
+    const ratio = Math.min(1, Math.max(0, source.scrollTop / sourceRange));
+    const nextTop = Math.round(ratio * targetRange);
+    if (Math.abs(target.scrollTop - nextTop) < 1) return;
+    guardScrollEcho(target);
+    target.scrollTop = nextTop;
+  }
+
+  function handlePaneScroll(source) {
+    if (scrollEchoTarget === source) return;
+    if (workspaceEl.dataset.viewMode !== "split") return;
+    scrollSyncSource = source;
+    if (scrollSyncFrame) return;
+    scrollSyncFrame = requestAnimationFrame(applyScrollSync);
+  }
+
+  function requestScrollSync(source) {
+    if (workspaceEl.dataset.viewMode !== "split") return;
+    scrollSyncSource = source;
+    if (scrollSyncFrame) return;
+    scrollSyncFrame = requestAnimationFrame(applyScrollSync);
+  }
+
+  const handleTextareaScroll = () => handlePaneScroll(textareaEl);
+  const handlePreviewScroll = () => handlePaneScroll(previewEl);
+  textareaEl.addEventListener("scroll", handleTextareaScroll, { passive: true });
+  previewEl.addEventListener("scroll", handlePreviewScroll, { passive: true });
 
   function handleInput() {
     if (readOnly) return;
@@ -301,6 +387,12 @@ export async function mountMarkdownEditor(
     for (const btn of viewButtons) {
       btn.classList.toggle("active", btn.dataset.mdView === mode);
     }
+    if (scrollSyncFrame) {
+      cancelAnimationFrame(scrollSyncFrame);
+      scrollSyncFrame = 0;
+    }
+    scrollSyncSource = null;
+    if (mode === "split") requestScrollSync(textareaEl);
   }
 
   function replaceSelection(before, after = before, placeholder = "") {
@@ -541,6 +633,10 @@ export async function mountMarkdownEditor(
     exportText: async () => textareaEl.value,
     dispose: () => {
       if (previewFrame) cancelAnimationFrame(previewFrame);
+      if (scrollSyncFrame) cancelAnimationFrame(scrollSyncFrame);
+      if (scrollEchoFrame) cancelAnimationFrame(scrollEchoFrame);
+      textareaEl.removeEventListener("scroll", handleTextareaScroll);
+      previewEl.removeEventListener("scroll", handlePreviewScroll);
       offLanguage();
       rootEl.remove();
     },

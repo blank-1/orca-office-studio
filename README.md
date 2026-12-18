@@ -21,10 +21,10 @@ This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar ico
 | 格式 / Format | 扩展名 / Extensions | 能力 / Capability | 优先级 / Priority |
 | --- | --- | --- | --- |
 | Office | `.pptx .pptm .ppsx .potx .docx .docm .xlsx .xlsm` | 离线编辑、无损保存 / edit & lossless save | default |
-| Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览（标题、列表、任务、引用、代码块、GFM 表格、链接）；任务复选框点击回写源码、Tab/Shift+Tab 缩进、列表回车续行、分栏/编辑/预览，自动保存 / edit + live preview with interactive tasks, tables and smart list/Tab editing | option |
+| Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览（标题、列表、任务、引用、代码块、GFM 表格、链接、内联 data: 图片预览/外链占位）；任务复选框点击回写源码、Tab/Shift+Tab 缩进、列表回车续行、分栏滚动同步、分栏/编辑/预览，自动保存 / edit + live preview with interactive tasks, tables, data-image previews and split scroll sync | option |
 | PDF | `.pdf` | 只读阅读（内置 pdf.js，懒加载渲染、翻页、缩放、可选中复制文本层、全文搜索高亮与匹配跳转、PDF 书签/目录跳转；PageUp/PageDown 翻页，Ctrl+F 搜索，Ctrl+±/0 缩放） / read-only viewer with selectable text layer, full-text search highlighting and outline bookmarks | option |
-| XMind | `.xmind` | 轻量编辑：新增子/同级主题（Tab/Enter）、重命名（F2）、删除、编辑备注、同级上移/下移（Alt+↑/↓）、空格折叠、撤销/重做、折叠/展开、新增/重命名/删除画布、保存 `content.json`；旧版 `content.xml` / 裸 XML 只读 / lightweight editor for `content.json`; legacy XML read-only | default |
-| Draw.io | `.drawio .dio` | 官方 draw.io 查看器渲染 + mxGraph 编辑：拖动/缩放、双击编辑文字、新增矩形/文本/连线、复制/删除、填充/文字颜色、对齐/分布、撤销/重做、新增/重命名/删除页面、保存 / official viewer rendering + mxGraph editing | default |
+| XMind | `.xmind` | 轻量编辑：新增子/同级主题（Tab/Enter）、重命名（F2）、删除、编辑备注、填充色/无填充、同级上移/下移（Alt+↑/↓）、升级/降级缩进（Alt+Shift+←/→）、空格折叠、撤销/重做、折叠/展开、新增/重命名/删除画布、保存 `content.json`；旧版 `content.xml` / 裸 XML 只读 / lightweight editor for `content.json`; legacy XML read-only | default |
+| Draw.io | `.drawio .dio` | 官方 draw.io 查看器渲染 + mxGraph 编辑：拖动/缩放、双击编辑文字、新增矩形/文本/连线、复制/粘贴（Ctrl+C/V）/Ctrl+D 复制/删除、填充/边框/文字颜色、椭圆/菱形/圆角/直角形状预设、对齐/分布、撤销/重做、新增/重命名/删除页面、保存 / official viewer rendering + mxGraph editing with internal clipboard, stroke color and shape presets | default |
 | Excalidraw | `.excalidraw .excalidraw.json` | 只读画板（矩形/椭圆/菱形/线/箭头/文本/手绘/图片，缩放；**需要编辑请安装官方 Excalidraw 插件**） / read-only viewer (use the official Excalidraw plugin for editing) | option |
 
 > Markdown 与 PDF 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图切换中选择本插件；XMind 轻量编辑与 Draw.io（官方 draw.io 查看器 + mxGraph 编辑）为 `default`；Excalidraw 查看器为 `option`，编辑使用官方 Excalidraw 插件。

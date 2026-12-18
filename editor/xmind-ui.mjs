@@ -24,6 +24,19 @@ function newTopicId() {
   return `topic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function normalizeHexColor(value) {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  let match = /^#([0-9a-fA-F]{6})$/.exec(text);
+  if (match) return `#${match[1].toLowerCase()}`;
+  match = /^#([0-9a-fA-F]{3})$/.exec(text);
+  if (match) {
+    const hex = match[1].toLowerCase();
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`;
+  }
+  return "";
+}
+
 function topicFromJson(raw) {
   if (!raw || typeof raw !== "object") return null;
   const node = {
@@ -40,7 +53,7 @@ function topicFromJson(raw) {
     else if (typeof raw.notes.content === "string") node.notes = raw.notes.content;
   }
   const fill = raw.style?.properties?.["svg:fill"];
-  if (typeof fill === "string" && fill.startsWith("#")) node.color = fill;
+  if (typeof fill === "string" && fill.startsWith("#")) node.color = normalizeHexColor(fill) || fill;
   const children = raw.children;
   if (children && typeof children === "object") {
     for (const key of CHILD_BUCKETS) {
@@ -212,6 +225,10 @@ export async function mountXmindViewer(
           <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
           <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
           <button data-act="xm-note" class="btn btn-icon icon-btn" title="编辑备注">${ICONS.note}</button>
+          <input type="color" data-role="xm-fill" class="xm-color-input" value="#ffffff" title="填充颜色" disabled>
+          <button data-act="xm-fill-reset" class="btn btn-icon icon-btn" title="无填充" disabled>${ICONS.noFill}</button>
+          <button data-act="xm-outdent" class="btn btn-icon icon-btn" title="减少缩进 (Alt+Shift+←)" disabled>${ICONS.chevronLeft}</button>
+          <button data-act="xm-indent" class="btn btn-icon icon-btn" title="增加缩进 (Alt+Shift+→)" disabled>${ICONS.chevronRight}</button>
           <button data-act="xm-move-up" class="btn btn-icon icon-btn" title="上移主题">${ICONS.arrowUp}</button>
           <button data-act="xm-move-down" class="btn btn-icon icon-btn" title="下移主题">${ICONS.arrowDown}</button>
           <button data-act="xm-add-sheet" class="btn btn-icon icon-btn" title="新增画布">${ICONS.plus}</button>
@@ -245,6 +262,7 @@ export async function mountXmindViewer(
   const mapEl = rootEl.querySelector('[data-role="xmind-map"]');
   const editGroupEl = rootEl.querySelector('[data-role="xm-edit-group"]');
   const editDividerEl = rootEl.querySelector(".xm-edit-divider");
+  const fillInputEl = rootEl.querySelector('[data-role="xm-fill"]');
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let sheets = [];
@@ -438,9 +456,53 @@ export async function mountXmindViewer(
       const list = buckets[key];
       if (!Array.isArray(list)) continue;
       const idx = list.indexOf(targetRaw);
-      if (idx !== -1) return { list, idx };
+      if (idx !== -1) return { list, idx, key };
     }
     return null;
+  }
+
+  function orderedSiblingEntries(parentRaw) {
+    const buckets = parentRaw?.children;
+    if (!buckets || typeof buckets !== "object" || Array.isArray(buckets)) return [];
+    const entries = [];
+    for (const key of CHILD_BUCKETS) {
+      const list = buckets[key];
+      if (!Array.isArray(list)) continue;
+      for (let idx = 0; idx < list.length; idx++) {
+        if (list[idx] && typeof list[idx] === "object") entries.push({ raw: list[idx], key, idx, list });
+      }
+    }
+    return entries;
+  }
+
+  function ensureBucket(raw, key) {
+    if (!raw.children || typeof raw.children !== "object" || Array.isArray(raw.children)) raw.children = {};
+    if (!Array.isArray(raw.children[key])) raw.children[key] = [];
+    return raw.children[key];
+  }
+
+  /** Preserve non-attached bucket kinds when the destination already has that bucket; else attached. */
+  function pickMoveBucketKey(targetRaw, sourceKey) {
+    if (sourceKey === "attached") return "attached";
+    const buckets = targetRaw?.children;
+    if (buckets && typeof buckets === "object" && Array.isArray(buckets[sourceKey])) return sourceKey;
+    return "attached";
+  }
+
+  function fillPropertyOf(raw) {
+    const props = raw?.style && typeof raw.style === "object" ? raw.style.properties : null;
+    if (!props || typeof props !== "object" || Array.isArray(props)) return undefined;
+    return props["svg:fill"];
+  }
+
+  function hasFillProperty(raw) {
+    const props = raw?.style && typeof raw.style === "object" ? raw.style.properties : null;
+    return Boolean(
+      props &&
+        typeof props === "object" &&
+        !Array.isArray(props) &&
+        Object.prototype.hasOwnProperty.call(props, "svg:fill"),
+    );
   }
 
   function closeEditorModal() {
@@ -556,7 +618,12 @@ export async function mountXmindViewer(
     const rootRaw = sheets[sheetIndex]?.root?._raw || null;
     const hasSelection = Boolean(selectedJson);
     const node = hasSelection ? findVisibleNode(selectedJson) : null;
-    const bucket = node?.parent?.json ? findRawBucket(node.parent.json, selectedJson) : null;
+    const parentRaw = node?.parent?.json || null;
+    const bucket = parentRaw ? findRawBucket(parentRaw, selectedJson) : null;
+    const siblings = parentRaw ? orderedSiblingEntries(parentRaw) : [];
+    const siblingIndex = siblings.findIndex((entry) => entry.raw === selectedJson);
+    const canIndent = Boolean(bucket && siblingIndex > 0);
+    const canOutdent = Boolean(bucket && parentRaw && node?.parent?.parent?.json);
     qAct("xm-undo").disabled = undoStack.length === 0;
     qAct("xm-redo").disabled = redoStack.length === 0;
     qAct("xm-add-child").disabled = !hasSelection;
@@ -564,14 +631,31 @@ export async function mountXmindViewer(
     qAct("xm-rename").disabled = !hasSelection;
     qAct("xm-delete").disabled = !hasSelection || selectedJson === rootRaw;
     qAct("xm-note").disabled = !hasSelection;
+    qAct("xm-outdent").disabled = !canOutdent;
+    qAct("xm-indent").disabled = !canIndent;
     qAct("xm-move-up").disabled = !bucket || bucket.idx <= 0;
     qAct("xm-move-down").disabled = !bucket || bucket.idx >= bucket.list.length - 1;
+    qAct("xm-fill-reset").disabled = !hasSelection || !hasFillProperty(selectedJson);
+    if (fillInputEl) {
+      fillInputEl.disabled = !hasSelection;
+      fillInputEl.value = (hasSelection && normalizeHexColor(fillPropertyOf(selectedJson))) || "#ffffff";
+    }
     qAct("xm-add-sheet").disabled = !editable || !Array.isArray(rawData);
     qAct("xm-rename-sheet").disabled = !Array.isArray(rawData) || !rawData[sheetIndex];
     qAct("xm-delete-sheet").disabled = !Array.isArray(rawData) || rawData.length <= 1;
   }
 
-  function applyMutation(mutator, { select } = {}) {
+  function findNormalizedPath(node, raw, path = "0") {
+    if (!node) return null;
+    if (node._raw === raw) return path;
+    for (let index = 0; index < node.children.length; index++) {
+      const found = findNormalizedPath(node.children[index], raw, `${path}.${index}`);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function applyMutation(mutator, { select, reveal = false } = {}) {
     if (!editable || !rawData) return;
     undoStack.push(JSON.stringify(rawData));
     if (undoStack.length > 40) undoStack.shift();
@@ -579,6 +663,15 @@ export async function mountXmindViewer(
     mutator();
     rebuildSheetsFromRaw();
     if (select !== undefined) selectedJson = select;
+    if (reveal && selectedJson) {
+      const path = findNormalizedPath(sheets[sheetIndex]?.root, selectedJson);
+      if (path) {
+        const parts = path.split(".");
+        for (let index = 1; index < parts.length; index++) {
+          collapsed.delete(parts.slice(0, index).join("."));
+        }
+      }
+    }
     renderSheet();
     onDirty?.();
   }
@@ -724,6 +817,77 @@ export async function mountXmindViewer(
     applyMutation(() => {
       const [item] = bucket.list.splice(bucket.idx, 1);
       bucket.list.splice(target, 0, item);
+    }, { select: selectedJson });
+  }
+
+  function setSelectedFill(value) {
+    if (!editable || !selectedJson) return;
+    const hex = normalizeHexColor(value);
+    if (!hex) return;
+    const raw = selectedJson;
+    if (fillPropertyOf(raw) === hex) return;
+    applyMutation(() => {
+      if (!raw.style || typeof raw.style !== "object" || Array.isArray(raw.style)) raw.style = {};
+      if (
+        !raw.style.properties ||
+        typeof raw.style.properties !== "object" ||
+        Array.isArray(raw.style.properties)
+      ) {
+        raw.style.properties = {};
+      }
+      raw.style.properties["svg:fill"] = hex;
+    }, { select: raw });
+  }
+
+  function clearSelectedFill() {
+    if (!editable || !selectedJson) return;
+    const raw = selectedJson;
+    if (!hasFillProperty(raw)) return;
+    applyMutation(() => {
+      delete raw.style.properties["svg:fill"];
+    }, { select: raw });
+  }
+
+  function indentSelectedTopic() {
+    if (!editable || !selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    const parentRaw = node?.parent?.json;
+    if (!node || !parentRaw) return;
+    const siblings = orderedSiblingEntries(parentRaw);
+    const position = siblings.findIndex((entry) => entry.raw === selectedJson);
+    if (position <= 0) return;
+    const previousRaw = siblings[position - 1].raw;
+    if (!previousRaw || previousRaw === selectedJson) return;
+    const sourceBucket = findRawBucket(parentRaw, selectedJson);
+    if (!sourceBucket) return;
+    applyMutation(() => {
+      sourceBucket.list.splice(sourceBucket.idx, 1);
+      const targetKey = pickMoveBucketKey(previousRaw, sourceBucket.key);
+      const targetList = ensureBucket(previousRaw, targetKey);
+      targetList.push(selectedJson);
+    }, { select: selectedJson, reveal: true });
+  }
+
+  function outdentSelectedTopic() {
+    if (!editable || !selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    const parentNode = node?.parent;
+    const parentRaw = parentNode?.json;
+    const grandRaw = parentNode?.parent?.json;
+    if (!node || !parentRaw || !grandRaw || selectedJson === grandRaw) return;
+    const sourceBucket = findRawBucket(parentRaw, selectedJson);
+    const parentBucket = findRawBucket(grandRaw, parentRaw);
+    if (!sourceBucket || !parentBucket) return;
+    applyMutation(() => {
+      sourceBucket.list.splice(sourceBucket.idx, 1);
+      const targetKey = pickMoveBucketKey(grandRaw, sourceBucket.key);
+      const targetList = ensureBucket(grandRaw, targetKey);
+      let insertAt = targetList.length;
+      if (parentBucket.key === targetKey) {
+        const parentIndex = targetList.indexOf(parentRaw);
+        if (parentIndex !== -1) insertAt = parentIndex + 1;
+      }
+      targetList.splice(insertAt, 0, selectedJson);
     }, { select: selectedJson });
   }
 
@@ -874,6 +1038,12 @@ export async function mountXmindViewer(
     } else if (event.altKey && key === "arrowdown" && !typing) {
       event.preventDefault();
       moveSelectedTopic(1);
+    } else if (event.altKey && event.shiftKey && key === "arrowleft" && !typing) {
+      event.preventDefault();
+      outdentSelectedTopic();
+    } else if (event.altKey && event.shiftKey && key === "arrowright" && !typing) {
+      event.preventDefault();
+      indentSelectedTopic();
     } else if (key === "f2" && !typing && selectedJson) {
       event.preventDefault();
       renameSelectedTopic();
@@ -1018,8 +1188,8 @@ export async function mountXmindViewer(
 
     // Branch colors: root children in palette order; descendants inherit.
     const colorFor = (node) => {
-      if (node.depth === 0) return "";
       if (node.raw.color) return node.raw.color;
+      if (node.depth === 0) return "";
       const rootChildIndex = Number(node.path.split(".")[1] ?? 0);
       return PALETTE[rootChildIndex % PALETTE.length];
     };
@@ -1069,9 +1239,10 @@ export async function mountXmindViewer(
       el.style.top = `${Math.round(node.y + offsetY)}px`;
       const color = colorFor(node);
       if (node.depth === 0) {
-        el.style.background = "var(--primary)";
-        el.style.borderColor = "var(--primary)";
-        el.style.color = "var(--primary-fg)";
+        const fill = node.raw.color || "";
+        el.style.background = fill || "var(--primary)";
+        el.style.borderColor = fill || "var(--primary)";
+        el.style.color = fill ? "#ffffff" : "var(--primary-fg)";
       } else if (node.depth === 1) {
         el.style.borderColor = color;
         el.style.background = color;
@@ -1108,6 +1279,11 @@ export async function mountXmindViewer(
   qAct("xm-note").addEventListener("click", () => editSelectedNotes());
   qAct("xm-move-up").addEventListener("click", () => moveSelectedTopic(-1));
   qAct("xm-move-down").addEventListener("click", () => moveSelectedTopic(1));
+  qAct("xm-outdent").addEventListener("click", () => outdentSelectedTopic());
+  qAct("xm-indent").addEventListener("click", () => indentSelectedTopic());
+  fillInputEl.addEventListener("input", () => setSelectedFill(fillInputEl.value));
+  fillInputEl.addEventListener("change", () => setSelectedFill(fillInputEl.value));
+  qAct("xm-fill-reset").addEventListener("click", () => clearSelectedFill());
   qAct("xm-add-sheet").addEventListener("click", () => addSheet());
   qAct("xm-rename-sheet").addEventListener("click", () => renameCurrentSheet());
   qAct("xm-delete-sheet").addEventListener("click", () => deleteCurrentSheet());

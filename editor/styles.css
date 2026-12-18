@@ -1194,6 +1194,20 @@ textarea {
   font-size: 12px;
 }
 
+img.md-image-inline {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  vertical-align: middle;
+  border-radius: 4px;
+}
+
+a.md-image-link {
+  color: var(--primary);
+  text-decoration: underline;
+}
+
 /* ------------------------------------------------------------------------ */
 /* PDF viewer                                                               */
 /* ------------------------------------------------------------------------ */
@@ -1389,6 +1403,22 @@ textarea {
 .xm-edit-group[hidden],
 .xm-edit-divider[hidden] {
   display: none !important;
+}
+
+.xm-color-input {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.xm-color-input:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .icon-btn:disabled {

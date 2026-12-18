@@ -58,6 +58,178 @@ function nextCellId() {
   return `cell-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+export const SHAPE_PRESETS = ["ellipse", "rhombus", "rounded", "rect"];
+export const CLIPBOARD_PASTE_OFFSET = 24;
+
+const SHAPE_STYLE_KEYS = new Set(["shape", "rounded"]);
+const BARE_SHAPE_TOKENS = new Set(["ellipse", "rhombus", "triangle", "rectangle", "text", "line"]);
+
+/**
+ * Rewrite only the shape-related style tokens for a vertex preset while
+ * preserving every other token (fillColor, fontColor, strokeColor, fontSize, html, ...).
+ */
+export function rewriteVertexShape(style, preset) {
+  if (!SHAPE_PRESETS.includes(preset)) return String(style ?? "");
+  const kept = [];
+  for (const token of String(style ?? "").split(";")) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq < 0) {
+      if (BARE_SHAPE_TOKENS.has(trimmed.toLowerCase())) continue;
+      kept.push(trimmed);
+    } else {
+      const key = trimmed.slice(0, eq).trim().toLowerCase();
+      if (SHAPE_STYLE_KEYS.has(key)) continue;
+      kept.push(trimmed);
+    }
+  }
+  const head =
+    preset === "ellipse"
+      ? "ellipse"
+      : preset === "rhombus"
+        ? "rhombus"
+        : preset === "rounded"
+          ? "rounded=1"
+          : "rounded=0";
+  return `${[head, ...kept].join(";")};`;
+}
+
+/** Detect which vertex shape preset a cell style currently uses. */
+export function shapeOfStyle(style) {
+  let rounded = false;
+  for (const token of String(style ?? "").split(";")) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq < 0) {
+      const key = trimmed.toLowerCase();
+      if (key === "ellipse") return "ellipse";
+      if (key === "rhombus") return "rhombus";
+      if (key === "text" || key === "triangle" || key === "line") return "text";
+    } else {
+      const key = trimmed.slice(0, eq).trim().toLowerCase();
+      const value = trimmed.slice(eq + 1).trim().toLowerCase();
+      if (key === "shape") {
+        if (value === "ellipse") return "ellipse";
+        if (value === "rhombus") return "rhombus";
+      } else if (key === "rounded") {
+        rounded = value !== "0" && value !== "false";
+      }
+    }
+  }
+  return rounded ? "rounded" : "rect";
+}
+
+function cloneSnapshotValue(value) {
+  if (value == null || typeof value !== "object") return value;
+  if (typeof value.cloneNode === "function") return value.cloneNode(true);
+  if (Array.isArray(value)) return value.map(cloneSnapshotValue);
+  const copy = {};
+  for (const key of Object.keys(value)) copy[key] = cloneSnapshotValue(value[key]);
+  return copy;
+}
+
+function shiftSnapshotPoint(point, delta) {
+  if (!point || typeof point !== "object") return;
+  point.x = (Number(point.x) || 0) + delta;
+  point.y = (Number(point.y) || 0) + delta;
+}
+
+function shiftSnapshotFlyoverGeometry(geometry, delta) {
+  shiftSnapshotPoint(geometry.sourcePoint, delta);
+  shiftSnapshotPoint(geometry.targetPoint, delta);
+  if (Array.isArray(geometry.points)) {
+    for (const point of geometry.points) shiftSnapshotPoint(point, delta);
+  }
+}
+
+function offsetClipboardGeometry(geometry, isEdge, hasMappedParent, delta) {
+  if (!geometry || !delta) return;
+  if (isEdge) {
+    // Edges follow their remapped terminals; shift explicit terminal/way points like mxGeometry.translate.
+    shiftSnapshotFlyoverGeometry(geometry, delta);
+    return;
+  }
+  if (hasMappedParent) return;
+  if (!geometry.relative) {
+    geometry.x = (Number(geometry.x) || 0) + delta;
+    geometry.y = (Number(geometry.y) || 0) + delta;
+  }
+  shiftSnapshotFlyoverGeometry(geometry, delta);
+}
+
+/**
+ * Turn clipboard snapshots into pasted snapshots with fresh ids, remapped
+ * parent/edge endpoints and offset geometry. Edges are kept only when both
+ * endpoints are part of the copied selection.
+ */
+export function remapClipboardCells(cells, nextId, offset = CLIPBOARD_PASTE_OFFSET) {
+  if (!Array.isArray(cells) || typeof nextId !== "function") return [];
+  const copiedIds = new Set();
+  const unique = [];
+  for (const cell of cells) {
+    if (!cell || typeof cell !== "object" || cell.id == null || copiedIds.has(cell.id)) continue;
+    copiedIds.add(cell.id);
+    unique.push(cell);
+  }
+  const copiedVertexIds = new Set(unique.filter((cell) => cell.kind !== "edge").map((cell) => cell.id));
+  const kept = unique.filter((cell) => {
+    if (cell.kind !== "edge") return true;
+    return (
+      cell.sourceId != null &&
+      cell.targetId != null &&
+      copiedVertexIds.has(cell.sourceId) &&
+      copiedVertexIds.has(cell.targetId)
+    );
+  });
+  const idMap = new Map();
+  const usedIds = new Set();
+  const allocateId = () => {
+    for (let attempt = 0; attempt < 1000; attempt++) {
+      const id = String(nextId() ?? "");
+      if (id && !usedIds.has(id)) {
+        usedIds.add(id);
+        return id;
+      }
+    }
+    throw new Error("Unable to allocate unique pasted cell id");
+  };
+  for (const cell of kept) idMap.set(cell.id, allocateId());
+  const delta = Number(offset) || 0;
+  return kept.map((cell) => {
+    const isEdge = cell.kind === "edge";
+    const parentId =
+      cell.parentId != null && idMap.has(cell.parentId) ? idMap.get(cell.parentId) : null;
+    const geometry = cloneSnapshotValue(cell.geometry ?? null);
+    offsetClipboardGeometry(geometry, isEdge, parentId != null, delta);
+    const copy = { ...cell };
+    copy.id = idMap.get(cell.id);
+    copy.kind = isEdge ? "edge" : "vertex";
+    copy.value = cloneSnapshotValue(cell.value);
+    copy.style = cell.style ?? null;
+    copy.geometry = geometry;
+    copy.parentId = parentId;
+    copy.sourceId = isEdge ? (idMap.get(cell.sourceId) ?? null) : null;
+    copy.targetId = isEdge ? (idMap.get(cell.targetId) ?? null) : null;
+    return copy;
+  });
+}
+
+const svgIcon = (body) => `<svg viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+const iconMarkup = (name, fallbackBody) => ICONS[name] || svgIcon(fallbackBody);
+
+// Local fallbacks keep the toolbar functional until matching shared ICONS entries exist.
+const DRAWIO_ICONS = {
+  ellipse: iconMarkup("shapeEllipse", '<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>'),
+  rhombus: iconMarkup("shapeRhombus", '<path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>'),
+  rounded:
+    ICONS.shapeRounded ||
+    ICONS.shapeRect ||
+    svgIcon('<rect x="2.5" y="4" width="11" height="8" rx="1.5"/>'),
+  sharp: iconMarkup("shapeSharpRect", '<rect x="2.5" y="4" width="11" height="8" rx="0.6"/>'),
+};
+
 function countVertices(model) {
   if (!model || !model.cells) return 0;
   let total = 0;
@@ -92,12 +264,17 @@ export async function mountDrawioViewer(
           <button data-act="drawio-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
           <button data-act="drawio-add-rect" class="btn btn-icon icon-btn" title="添加矩形">${ICONS.shapeRect}</button>
           <button data-act="drawio-add-text" class="btn btn-icon icon-btn" title="添加文本">${ICONS.shapeText}</button>
+          <button data-act="drawio-shape-ellipse" class="btn btn-icon icon-btn" title="圆 / 椭圆">${DRAWIO_ICONS.ellipse}</button>
+          <button data-act="drawio-shape-rhombus" class="btn btn-icon icon-btn" title="菱形">${DRAWIO_ICONS.rhombus}</button>
+          <button data-act="drawio-shape-rounded" class="btn btn-icon icon-btn" title="圆角矩形">${DRAWIO_ICONS.rounded}</button>
+          <button data-act="drawio-shape-rect" class="btn btn-icon icon-btn" title="直角矩形">${DRAWIO_ICONS.sharp}</button>
           <button data-act="drawio-connect" class="btn btn-icon icon-btn" title="连接图形">${ICONS.connect}</button>
           <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形 (Ctrl+D)">${ICONS.duplicate}</button>
           <button data-act="drawio-rename" class="btn btn-icon icon-btn" title="编辑文字">${ICONS.mdEdit}</button>
           <button data-act="drawio-delete" class="btn btn-icon icon-btn" title="删除">${ICONS.trash}</button>
           <label class="toolbar-color" title="填充颜色"><input type="color" data-role="drawio-fill" value="#dae8fc" /></label>
           <label class="toolbar-color" title="文字颜色"><input type="color" data-role="drawio-font" value="#111827" /></label>
+          <label class="toolbar-color" title="边框颜色"><input type="color" data-role="drawio-stroke" value="#6c8ebf" /></label>
           <button data-act="drawio-align-left" class="btn btn-icon icon-btn" title="左对齐">${ICONS.alignLeft}</button>
           <button data-act="drawio-align-center" class="btn btn-icon icon-btn" title="水平居中">${ICONS.alignCenter}</button>
           <button data-act="drawio-align-right" class="btn btn-icon icon-btn" title="右对齐">${ICONS.alignRight}</button>
@@ -128,6 +305,7 @@ export async function mountDrawioViewer(
   const editDividerEl = rootEl.querySelector(".drawio-edit-divider");
   const fillInputEl = rootEl.querySelector('[data-role="drawio-fill"]');
   const fontInputEl = rootEl.querySelector('[data-role="drawio-font"]');
+  const strokeInputEl = rootEl.querySelector('[data-role="drawio-stroke"]');
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let disposed = false;
@@ -141,6 +319,7 @@ export async function mountDrawioViewer(
   let undoManager = null;
   let viewerSeq = 0;
   let connectSourceId = null;
+  let clipboard = null;
   let keyListenerAttached = false;
   let initialRaf = 0;
   let activeModal = null;
@@ -311,6 +490,12 @@ export async function mountDrawioViewer(
       const font = parseStyleColor(cell, "fontColor");
       if (font) fontInputEl.value = font;
     }
+    if (strokeInputEl) {
+      strokeInputEl.disabled = !cell;
+      // strokeColor may be "none"/"transparent"/a named color; keep the last hex value then.
+      const stroke = parseStyleColor(cell, "strokeColor");
+      if (stroke) strokeInputEl.value = stroke;
+    }
   }
 
   function encodeGraphModel() {
@@ -380,6 +565,16 @@ export async function mountDrawioViewer(
         ? t("取消连接", "Cancel connect")
         : t("连接图形", "Connect shapes");
       qAct("drawio-duplicate").disabled = !isVertex;
+      for (const preset of SHAPE_PRESETS) {
+        const shapeBtn = qAct(`drawio-shape-${preset}`);
+        if (!shapeBtn) continue;
+        shapeBtn.disabled = !selectedVertices.length;
+        const shapeActive =
+          selectedVertices.length > 0 &&
+          selectedVertices.every((item) => shapeOfStyle(item.style) === preset);
+        shapeBtn.classList.toggle("active", shapeActive);
+        shapeBtn.setAttribute("aria-pressed", shapeActive ? "true" : "false");
+      }
       qAct("drawio-rename").disabled = !isCell;
       qAct("drawio-delete").disabled = !isCell;
       const alignDisabled = selectedVertices.length < 2;
@@ -705,6 +900,197 @@ export async function mountDrawioViewer(
     updateToolbar();
   }
 
+  function cellDepth(cell) {
+    let depth = 0;
+    let current = cell;
+    while (current && model && current !== model.getRoot() && depth < 1024) {
+      current = model.getParent(current);
+      depth++;
+    }
+    return depth;
+  }
+
+  function snapshotPointForClipboard(point) {
+    return point ? { x: Number(point.x) || 0, y: Number(point.y) || 0 } : null;
+  }
+
+  function snapshotGeometryForClipboard(geometry) {
+    if (!geometry) return null;
+    return {
+      x: Number(geometry.x) || 0,
+      y: Number(geometry.y) || 0,
+      width: Number(geometry.width) || 0,
+      height: Number(geometry.height) || 0,
+      relative: Boolean(geometry.relative),
+      sourcePoint: snapshotPointForClipboard(geometry.sourcePoint),
+      targetPoint: snapshotPointForClipboard(geometry.targetPoint),
+      points: Array.isArray(geometry.points) ? geometry.points.map(snapshotPointForClipboard) : null,
+      offset: snapshotPointForClipboard(geometry.offset),
+    };
+  }
+
+  function snapshotCellForClipboard(cell, kind, sourceId, targetId) {
+    return {
+      id: cell.id,
+      kind,
+      value: cloneSnapshotValue(cell.getValue?.() ?? cell.value ?? null),
+      style: cell.getStyle?.() ?? cell.style ?? null,
+      geometry: snapshotGeometryForClipboard(cell.getGeometry?.() ?? cell.geometry ?? null),
+      parentId: model.getParent(cell)?.id ?? null,
+      sourceId: kind === "edge" ? sourceId : null,
+      targetId: kind === "edge" ? targetId : null,
+      connectable: cell.connectable !== false,
+      visible: cell.visible !== false,
+      collapsed: cell.collapsed === true,
+    };
+  }
+
+  function snapshotSelectionForClipboard() {
+    const selection = (graph.getSelectionCells() || []).filter(
+      (cell) => cell && cell !== model.getRoot() && !model.isLayer(cell),
+    );
+    if (!selection.length) return [];
+    const seen = new Set();
+    const gathered = [];
+    const visit = (cell) => {
+      if (!cell || seen.has(cell) || cell === model.getRoot() || model.isLayer(cell)) return;
+      seen.add(cell);
+      gathered.push(cell);
+      const count = model.getChildCount(cell);
+      for (let i = 0; i < count; i++) visit(model.getChildAt(cell, i));
+    };
+    for (const cell of selection) visit(cell);
+    const vertices = gathered
+      .filter((cell) => model.isVertex(cell))
+      .sort((a, b) => cellDepth(a) - cellDepth(b));
+    const vertexIds = new Set(vertices.map((cell) => cell.id));
+    const cells = vertices.map((cell) => snapshotCellForClipboard(cell, "vertex", null, null));
+    for (const cell of gathered) {
+      if (!model.isEdge(cell)) continue;
+      const source = model.getTerminal(cell, true);
+      const target = model.getTerminal(cell, false);
+      if (!source || !target || !vertexIds.has(source.id) || !vertexIds.has(target.id)) continue;
+      cells.push(snapshotCellForClipboard(cell, "edge", source.id, target.id));
+    }
+    return cells;
+  }
+
+  function nextUniquePasteCellId() {
+    let id = nextCellId();
+    while (model?.getCell?.(id)) id = nextCellId();
+    return id;
+  }
+
+  function geometryFromClipboardSnapshot(geometry) {
+    if (!geometry || !window.mxGeometry || !window.mxPoint) return null;
+    const toPoint = (point) =>
+      point ? new window.mxPoint(Number(point.x) || 0, Number(point.y) || 0) : null;
+    const result = new window.mxGeometry(
+      Number(geometry.x) || 0,
+      Number(geometry.y) || 0,
+      Number(geometry.width) || 0,
+      Number(geometry.height) || 0,
+    );
+    result.relative = Boolean(geometry.relative);
+    if (geometry.sourcePoint) result.sourcePoint = toPoint(geometry.sourcePoint);
+    if (geometry.targetPoint) result.targetPoint = toPoint(geometry.targetPoint);
+    if (Array.isArray(geometry.points)) result.points = geometry.points.map(toPoint);
+    if (geometry.offset) result.offset = toPoint(geometry.offset);
+    return result;
+  }
+
+  function cellFromClipboardSnapshot(snapshot) {
+    if (!window.mxCell) return null;
+    const cell = new window.mxCell(
+      snapshot.value ?? null,
+      geometryFromClipboardSnapshot(snapshot.geometry),
+      snapshot.style ?? null,
+    );
+    cell.setId(snapshot.id);
+    if (snapshot.kind === "edge") cell.setEdge(true);
+    else cell.setVertex(true);
+    if (snapshot.connectable === false) cell.setConnectable(false);
+    if (snapshot.visible === false) cell.setVisible(false);
+    if (snapshot.collapsed === true) cell.setCollapsed(true);
+    return cell;
+  }
+
+  function copySelection() {
+    if (!editable || !graph || !model) return false;
+    const snapshot = snapshotSelectionForClipboard();
+    if (!snapshot.length) return false;
+    clipboard = snapshot;
+    updateToolbar();
+    return true;
+  }
+
+  function pasteClipboard() {
+    if (!editable || !graph || !model || !clipboard?.length) return false;
+    if (!window.mxCell || !window.mxGeometry || !window.mxPoint) return false;
+    const remapped = remapClipboardCells(clipboard, nextUniquePasteCellId, CLIPBOARD_PASTE_OFFSET);
+    if (!remapped.length) return false;
+    const defaultParent = graph.getDefaultParent() || model.getRoot();
+    if (!defaultParent) return false;
+    const clonesById = new Map();
+    const clones = [];
+    connectSourceId = null;
+    model.beginUpdate();
+    try {
+      // Add each clone only after its parent/terminal clones exist (e.g. edge labels hang off edges).
+      const pending = remapped.slice();
+      while (pending.length) {
+        const index = pending.findIndex((snapshot) => {
+          if (snapshot.parentId && !clonesById.has(snapshot.parentId)) return false;
+          if (snapshot.kind === "edge") {
+            if (snapshot.sourceId && !clonesById.has(snapshot.sourceId)) return false;
+            if (snapshot.targetId && !clonesById.has(snapshot.targetId)) return false;
+          }
+          return true;
+        });
+        if (index < 0) break;
+        const [snapshot] = pending.splice(index, 1);
+        const cell = cellFromClipboardSnapshot(snapshot);
+        if (!cell) continue;
+        const mappedParent = snapshot.parentId ? clonesById.get(snapshot.parentId) : null;
+        const parent = mappedParent || defaultParent;
+        model.add(parent, cell, model.getChildCount(parent));
+        clonesById.set(snapshot.id, cell);
+        clones.push(cell);
+        if (snapshot.kind === "edge") {
+          const source = snapshot.sourceId ? clonesById.get(snapshot.sourceId) : null;
+          const target = snapshot.targetId ? clonesById.get(snapshot.targetId) : null;
+          if (source) model.setTerminal(cell, source, true);
+          if (target) model.setTerminal(cell, target, false);
+        }
+      }
+      if (clones.length) graph.setSelectionCells(clones);
+    } finally {
+      model.endUpdate();
+    }
+    updateToolbar();
+    return clones.length > 0;
+  }
+
+  function applyShapePreset(preset) {
+    if (!editable || !graph || !model || !SHAPE_PRESETS.includes(preset)) return;
+    const cells = (graph.getSelectionCells() || []).filter(
+      (cell) => cell && model.isVertex(cell) && !model.isLayer(cell),
+    );
+    if (cells.length) {
+      model.beginUpdate();
+      try {
+        for (const cell of cells) {
+          const current = cell.getStyle?.() ?? cell.style ?? "";
+          const next = rewriteVertexShape(current, preset);
+          if (next !== current) model.setStyle(cell, next);
+        }
+      } finally {
+        model.endUpdate();
+      }
+    }
+    updateToolbar();
+  }
+
   function renameSelected() {
     if (!editable || !graph || !model) return;
     const cell = graph.getSelectionCell();
@@ -794,6 +1180,10 @@ export async function mountDrawioViewer(
     } else if (mod && key === "d" && !typing) {
       event.preventDefault();
       duplicateSelected();
+    } else if (mod && key === "c" && !typing) {
+      if (copySelection()) event.preventDefault();
+    } else if (mod && key === "v" && !typing && !event.repeat) {
+      if (pasteClipboard()) event.preventDefault();
     } else if ((key === "delete" || key === "backspace") && !typing) {
       event.preventDefault();
       deleteSelected();
@@ -814,6 +1204,9 @@ export async function mountDrawioViewer(
   qAct("drawio-add-rect").addEventListener("click", () => addVertex("rect"));
   qAct("drawio-add-text").addEventListener("click", () => addVertex("text"));
   qAct("drawio-connect").addEventListener("click", connectSelected);
+  for (const preset of SHAPE_PRESETS) {
+    qAct(`drawio-shape-${preset}`)?.addEventListener("click", () => applyShapePreset(preset));
+  }
   qAct("drawio-duplicate").addEventListener("click", duplicateSelected);
   qAct("drawio-rename").addEventListener("click", renameSelected);
   qAct("drawio-delete").addEventListener("click", deleteSelected);
@@ -833,6 +1226,9 @@ export async function mountDrawioViewer(
   });
   fontInputEl?.addEventListener("change", () => {
     applyColorStyle(window.mxConstants?.STYLE_FONTCOLOR || "fontColor", fontInputEl.value);
+  });
+  strokeInputEl?.addEventListener("change", () => {
+    applyColorStyle(window.mxConstants?.STYLE_STROKECOLOR || "strokeColor", strokeInputEl.value);
   });
   qAct("drawio-save").addEventListener("click", () => {
     commitPendingEdits();
@@ -931,6 +1327,8 @@ export async function mountDrawioViewer(
         cancelAnimationFrame(initialRaf);
         if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
         viewerSeq++;
+        clipboard = null;
+        connectSourceId = null;
         graph = null;
         model = null;
         undoManager = null;

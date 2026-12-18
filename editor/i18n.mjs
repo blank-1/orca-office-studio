@@ -277,6 +277,7 @@ const EN = {
   "透明": "None",
   "不透明度": "Opacity",
   "边框颜色": "Line color",
+  "直角矩形": "Sharp rectangle",
   "线条": "Line",
   "线条粗细": "Line width",
   "线条样式": "Line style",
@@ -352,6 +353,8 @@ const EN = {
   "新增画布": "Add sheet",
   "删除画布": "Delete sheet",
   "重命名画布": "Rename sheet",
+  "减少缩进 (Alt+Shift+←)": "Outdent (Alt+Shift+Left)",
+  "增加缩进 (Alt+Shift+→)": "Indent (Alt+Shift+Right)",
   "新增子主题 (Tab)": "Add child topic (Tab)",
   "新增同级主题 (Enter)": "Add sibling topic (Enter)",
   "复制图形 (Ctrl+D)": "Duplicate shape (Ctrl+D)",
@@ -390,6 +393,8 @@ const EN = {
   "搜索 PDF (Ctrl+F)": "Search PDF (Ctrl+F)",
   "上一个匹配": "Previous match",
   "下一个匹配": "Next match",
+  "1 个块": "1 block",
+  "1 个工作表": "1 sheet",
 };
 
 const ZH = Object.fromEntries(Object.entries(EN).map(([zh, en]) => [en, zh]));
