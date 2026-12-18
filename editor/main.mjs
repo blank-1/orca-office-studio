@@ -27,11 +27,17 @@ const FORMAT_MAP = Object.freeze({
   pptx: "pptx",
   pptm: "pptx",
   ppsx: "pptx",
+  ppsm: "pptx",
   potx: "pptx",
+  potm: "pptx",
   docx: "docx",
   docm: "docx",
+  dotx: "docx",
+  dotm: "docx",
   xlsx: "xlsx",
   xlsm: "xlsx",
+  xltx: "xlsx",
+  xltm: "xlsx",
   pdf: "pdf",
   xmind: "xmind",
   drawio: "drawio",
@@ -171,6 +177,23 @@ async function requestLegacyConversion(direction, fileType, bytes) {
       }
     }
   }
+}
+
+function legacyConversionErrorMessage(err) {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (/No legacy Office converter found/i.test(detail)) {
+    return t(
+      "未找到可用的旧格式转换器。请安装 Microsoft Office、WPS Office 或 LibreOffice（soffice）。",
+      "No legacy Office converter is available. Install Microsoft Office, WPS Office, or LibreOffice (soffice).",
+    );
+  }
+  if (/Unsupported legacy Office format/i.test(detail)) {
+    return t("不支持的旧版 Office 格式。", "Unsupported legacy Office format.");
+  }
+  if (/File is too large for legacy conversion/i.test(detail)) {
+    return t("文件过大，无法转换旧格式。", "File is too large for legacy conversion.");
+  }
+  return detail;
 }
 
 function wrapLegacyEditor(inner, originalFileType) {
@@ -397,8 +420,9 @@ async function handleDocument(doc) {
       try {
         converted = await requestLegacyConversion("toOoxml", doc.fileType, content.bytes);
       } catch (err) {
-        const detail = err instanceof Error ? err.message : String(err);
-        throw new Error(`${t("旧格式转换失败：", "Legacy conversion failed: ")}${detail}`);
+        throw new Error(
+          `${t("旧格式转换失败：", "Legacy conversion failed: ")}${legacyConversionErrorMessage(err)}`,
+        );
       }
       if (seq !== hostState.loadSeq) return;
       const convertedKind = detectFormat(converted.fileType);

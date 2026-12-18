@@ -32,11 +32,17 @@
           ".pptx",
           ".pptm",
           ".ppsx",
+          ".ppsm",
           ".potx",
+          ".potm",
           ".docx",
           ".docm",
+          ".dotx",
+          ".dotm",
           ".xlsx",
-          ".xlsm"
+          ".xlsm",
+          ".xltx",
+          ".xltm"
         ],
         "entry": "editor/index.html",
         "priority": "default",

@@ -16,7 +16,7 @@
 
 | 格式 | 扩展名 | 能力 | 优先级 |
 | --- | --- | --- | --- |
-| Office | `.pptx .pptm .ppsx .potx .docx .docm .xlsx .xlsm` | 编辑并保存 OOXML | default |
+| Office | `.pptx .pptm .ppsx .ppsm .potx .potm .docx .docm .dotx .dotm .xlsx .xlsm .xltx .xltm` | 编辑并保存 OOXML | default |
 | Legacy Office | `.doc .dot .xls .xlt .ppt .pps .pot` | 通过本机 Office/WPS/LibreOffice 转换后编辑并写回旧格式 | default |
 | XMind | `.xmind` | 现代 `content.json` 编辑；旧版 XML 只读 | default |
 | Draw.io | `.drawio .dio` | 查看、编辑、导出 SVG/PNG | default |
