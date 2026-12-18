@@ -1,7 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
   "manifestVersion": 2,
-  "execution": "sandboxed-ui",
+  "execution": "trusted-worker",
+  "main": "worker/main.mjs",
   "capabilities": [
     {
       "kind": "storage:own"
@@ -10,7 +11,7 @@
   "id": "office-studio",
   "name": "Office Studio",
   "version": "0.3.0",
-  "description": "View and edit PowerPoint (.pptx), Word (.docx), Excel (.xlsx), XMind, Draw.io and Markdown files offline, with PDF and Excalidraw viewers, inside Orca tabs. 支持中文/English 界面切换。",
+  "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), XMind, Draw.io and Markdown offline, with PDF and Excalidraw viewers, inside Orca tabs. 支持中文/English 界面切换。",
   "author": {
     "name": "crimama",
     "url": "https://github.com/crimama"
@@ -36,6 +37,23 @@
           ".docm",
           ".xlsx",
           ".xlsm"
+        ],
+        "entry": "editor/index.html",
+        "priority": "default",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      },
+      {
+        "id": "legacy-office-editor",
+        "title": "Legacy Office / 旧版 Office",
+        "extensions": [
+          ".doc",
+          ".dot",
+          ".xls",
+          ".xlt",
+          ".ppt",
+          ".pps",
+          ".pot"
         ],
         "entry": "editor/index.html",
         "priority": "default",

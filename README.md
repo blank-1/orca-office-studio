@@ -1,10 +1,11 @@
 # Office Studio for Orca（中文 / English）
 
-用于 Orca 的离线文档与图表编辑器。支持 Office 文档、Markdown、PDF、XMind、Draw.io 与 Excalidraw；界面可在工具栏即时切换 **中文 / English**，无需重新打开文件。
+用于 Orca 的离线文档与图表编辑器。支持 Office 文档（含旧版 `.doc` / `.xls` / `.ppt`）、Markdown、PDF、XMind、Draw.io 与 Excalidraw；界面可在工具栏即时切换 **中文 / English**，无需重新打开文件。
 
 主要能力：
 
 - Office OOXML（PowerPoint / Word / Excel）离线查看与编辑，保留原始 XML 与未修改内容
+- 旧版 Office（`.doc` / `.xls` / `.ppt`）通过本机 Office/WPS 或 LibreOffice 自动转换后编辑并写回原格式
 - 统一工具栏图标、颜色控件、模态框与主题样式
 - Markdown 实时预览、查找替换与快捷排版
 - PDF 文本层、全文搜索、书签与页面旋转
@@ -16,6 +17,7 @@
 | 格式 | 扩展名 | 能力 | 优先级 |
 | --- | --- | --- | --- |
 | Office | `.pptx .pptm .ppsx .potx .docx .docm .xlsx .xlsm` | 编辑并保存 OOXML | default |
+| Legacy Office | `.doc .dot .xls .xlt .ppt .pps .pot` | 通过本机 Office/WPS/LibreOffice 转换后编辑并写回旧格式 | default |
 | XMind | `.xmind` | 现代 `content.json` 编辑；旧版 XML 只读 | default |
 | Draw.io | `.drawio .dio` | 查看、编辑、导出 SVG/PNG | default |
 | Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览 | option |
@@ -45,6 +47,14 @@
 - 单元格格式：粗体、斜体、下划线、字号、文字颜色、填充颜色与清除填充，水平/垂直对齐。
 - 结构操作：在选中行上方插入行、删除当前行、清空单元格，调整列宽与行高。
 - 合并单元格显示、数字格式显示、跨工作表查找（`Ctrl+F`）、撤销/重做与保存。
+
+### 旧版 Office（`.doc` / `.dot` / `.xls` / `.xlt` / `.ppt` / `.pps` / `.pot`）
+- 打开时由 `trusted-worker` 调用本机转换器转为宏兼容 OOXML（`.docm` / `.xlsm` / `.pptm`），随后复用对应 Office 编辑器完成查看与编辑。
+- 保存时由 worker 将编辑后的 OOXML 转回原旧格式字节，再由 Orca 写回原文件路径；原扩展名保持不变（`.doc`、`.xls`、`.ppt` 等）。
+- 转换器优先级：本机 LibreOffice（`soffice`）→ Windows Office/WPS COM（Word/Excel/PowerPoint 或 WPS）。
+- 文件内容按 16 KiB 分块通过插件 bridge 传输，单文件上限 128 MiB；转换在 worker 中排队执行，失败时清理临时目录和中间状态。
+- 转换期间禁用宏与交互提示；不弹出 Office 窗口。转换依赖本机已安装的 Office、WPS 或 LibreOffice，未安装时会给出错误提示。
+- 复杂版式、VBA 项目、图表和嵌入对象由本机转换器决定保真度；保存前建议在副本上验证重要旧文档。
 
 ### Markdown
 - 三种视图：分栏 / 编辑 / 预览，实时预览与分栏滚动同步，自动保存。
@@ -112,6 +122,8 @@
 orca plugin install https://gitee.com/blank-1/orca-office-studio.git
 ```
 
+插件使用 `trusted-worker` 以便调用本机 Office/WPS/LibreOffice 转换旧格式；安装或升级时 Orca 会显示它可在本机 Node 进程中运行，并要求单独批准。
+
 从源码目录安装：
 
 ```bash
@@ -133,6 +145,8 @@ orca plugin update local.office-studio
 
 ## 架构与入口
 
+- 插件使用 `trusted-worker` 执行配置和独立 Node worker（`worker/main.mjs`），仅在打开或保存旧版 Office 时调用本机 Office/WPS/LibreOffice 转换；Orca 会在安装/升级时提示该插件可在本机 Node 进程中运行，需要单独批准。
+- 旧格式转换逻辑位于 `worker/legacy-convert.mjs` 与 `worker/convert.ps1`，自定义编辑器通过 `window.orca.plugin.request("legacy.convert", …)` 调用。
 - 文本格式（Draw.io / Excalidraw / Markdown）使用独立入口页：`editor/drawio.html`、`editor/excalidraw.html`、`editor/markdown.html`，分别设置 `window.__OFFICE_FORMAT__` 并加载所需本地 vendor 资源。
 - 二进制格式（Office / PDF / XMind）共用 `editor/index.html` + `editor/main.mjs`。
 - `editor/main.mjs` 按文件格式动态加载对应的编辑器模块；打开 Office 或 Markdown 时不会加载 PDF.js 等无关依赖。
@@ -144,18 +158,19 @@ orca plugin update local.office-studio
 
 ```bash
 node --test index.test.mjs
-node --test drawio-extra.test.mjs markdown-extra.test.mjs markdown-blocks-extra.test.mjs xmind-search.test.mjs xmind-extra.test.mjs i18n.test.mjs pdf-layout.test.mjs
+node --test drawio-extra.test.mjs markdown-extra.test.mjs markdown-blocks-extra.test.mjs xmind-search.test.mjs xmind-extra.test.mjs i18n.test.mjs pdf-layout.test.mjs worker/legacy-convert.test.mjs
 orca plugin test .
 orca plugin validate . --json
 orca plugin check . --json
 node scripts/verify-vendor.mjs
 ```
 
-测试覆盖：OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、Draw.io 形状与剪贴板与字体样式、XMind 搜索/复制子树/Markdown 导出、PDF 旋转与混合页面尺寸适配、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
+测试覆盖：OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、旧格式转换映射与分块传输、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、Draw.io 形状与剪贴板与字体样式、XMind 搜索/复制子树/Markdown 导出、PDF 旋转与混合页面尺寸适配、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
 
 ## 兼容性与限制
 
-- 仅支持 Office OOXML 格式（`.pptx` / `.pptm` / `.ppsx` / `.potx` / `.docx` / `.docm` / `.xlsx` / `.xlsm`）；旧版二进制 Office 格式（`.ppt` / `.doc` / `.xls`）不支持，请先转换为 OOXML。
+- 旧版 Office 支持依赖本机转换器：Windows 可用 Microsoft Office 或 WPS Office，跨平台可安装 LibreOffice（`soffice`）；均不可用时旧格式无法打开。转换由本机办公引擎完成，极复杂文档的往返保真度取决于该引擎。
+- 旧格式编辑期间使用临时 OOXML 文件；文件内容不会上传到网络。转换进程会禁用宏和交互提示，但请仅打开可信来源文档。
 - XMind 旧版 `content.xml` / 裸 XML 文件为只读；现代 `content.json` 支持上述轻量编辑。
 - PDF 为只读阅读器，不提供批注、表单填写与打印。
 - Draw.io 不包含完整图形库、图层与主题面板；SVG/PNG 导出需要 Orca 运行时提供 `files.saveAs`，不可用时按钮禁用。

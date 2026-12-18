@@ -37,12 +37,156 @@ const FORMAT_MAP = Object.freeze({
   drawio: "drawio",
   dio: "drawio",
   excalidraw: "excalidraw",
+  doc: "legacy",
+  dot: "legacy",
+  xls: "legacy",
+  xlt: "legacy",
+  ppt: "legacy",
+  pps: "legacy",
+  pot: "legacy",
   md: "markdown",
   mdx: "markdown",
   markdown: "markdown",
   mdown: "markdown",
   mkd: "markdown",
 });
+
+function cleanFileType(fileType) {
+  return String(fileType || "").trim().replace(/^\.+/, "").toLowerCase();
+}
+
+function toArrayBuffer(value) {
+  if (value instanceof ArrayBuffer) return value;
+  if (ArrayBuffer.isView(value)) {
+    return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+  }
+  return new Uint8Array(value || []).buffer;
+}
+
+function bytesToBase64(value) {
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(toArrayBuffer(value));
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+async function requestLegacyConversion(direction, fileType, bytes) {
+  const bridge = window.orca?.plugin;
+  if (!bridge || typeof bridge.request !== "function") {
+    throw new Error(
+      t("旧格式转换服务不可用。", "Legacy conversion service is unavailable."),
+    );
+  }
+  const inputBytes = new Uint8Array(toArrayBuffer(bytes));
+  if (!inputBytes.length) throw new Error(t("文件内容为空。", "File content is empty."));
+  const normalizedType = cleanFileType(fileType);
+  const begin = await bridge.request(
+    "legacy.begin",
+    { direction, fileType: normalizedType, totalBytes: inputBytes.length },
+    { timeoutMs: 30000 },
+  );
+  if (!begin || typeof begin.id !== "string") {
+    throw new Error(t("旧格式转换服务返回了无效结果。", "Legacy conversion returned an invalid result."));
+  }
+  const id = begin.id;
+  const rawChunkSize = Number(begin.chunkSize);
+  const chunkSize =
+    Number.isFinite(rawChunkSize) && rawChunkSize > 0
+      ? Math.min(16 * 1024, Math.floor(rawChunkSize))
+      : 16 * 1024;
+  let transferEnded = false;
+  try {
+    let index = 0;
+    for (let offset = 0; offset < inputBytes.length; offset += chunkSize) {
+      const slice = inputBytes.subarray(offset, Math.min(inputBytes.length, offset + chunkSize));
+      await bridge.request(
+        "legacy.chunk",
+        { id, index, dataBase64: bytesToBase64(slice) },
+        { timeoutMs: 30000 },
+      );
+      index++;
+    }
+    const finished = await bridge.request("legacy.finish", { id }, { timeoutMs: 180000 });
+    if (
+      !finished ||
+      typeof finished.fileType !== "string" ||
+      !Number.isInteger(finished.totalBytes) ||
+      finished.totalBytes <= 0
+    ) {
+      throw new Error(t("旧格式转换服务返回了无效结果。", "Legacy conversion returned an invalid result."));
+    }
+    const totalBytes = finished.totalBytes;
+    const output = new Uint8Array(totalBytes);
+    let offset = 0;
+    while (offset < totalBytes) {
+      const part = await bridge.request(
+        "legacy.read",
+        { id, offset, length: chunkSize },
+        { timeoutMs: 30000 },
+      );
+      if (!part || typeof part.dataBase64 !== "string") {
+        throw new Error(
+          t("旧格式转换结果读取失败。", "Failed to read legacy conversion output."),
+        );
+      }
+      const chunk = base64ToBytes(part.dataBase64);
+      if (!chunk.length || offset + chunk.length > totalBytes) {
+        throw new Error(
+          t("旧格式转换结果读取失败。", "Failed to read legacy conversion output."),
+        );
+      }
+      output.set(chunk, offset);
+      offset += chunk.length;
+      if (part.done || offset >= totalBytes) break;
+    }
+    if (offset !== totalBytes) {
+      throw new Error(
+        t("旧格式转换结果不完整。", "Legacy conversion output is incomplete."),
+      );
+    }
+    transferEnded = true;
+    return {
+      fileType: cleanFileType(finished.fileType),
+      bytes: output.buffer,
+      converter: typeof finished.converter === "string" ? finished.converter : "",
+    };
+  } finally {
+    if (!transferEnded) {
+      try {
+        await bridge.request("legacy.abort", { id }, { timeoutMs: 5000 });
+      } catch {
+        // best-effort cleanup
+      }
+    }
+  }
+}
+
+function wrapLegacyEditor(inner, originalFileType) {
+  return {
+    kind: "legacy",
+    getState: () => inner.getState?.() || {},
+    setSaveState: (kind, label) => inner.setSaveState?.(kind, label),
+    commitPendingEdits: () => inner.commitPendingEdits?.(),
+    exportBytes: async () => {
+      const ooxmlBytes = toArrayBuffer(await inner.exportBytes());
+      const converted = await requestLegacyConversion("fromOoxml", originalFileType, ooxmlBytes);
+      return converted.bytes;
+    },
+    dispose: () => inner.dispose?.(),
+  };
+}
 
 function detectFormat(fileType) {
   const cleaned = String(fileType || "").trim().replace(/^\.+/, "").toLowerCase();
@@ -217,7 +361,13 @@ async function handleDocument(doc) {
   hostState.contentKind = isTextKind ? "text" : "bytes";
 
   const prevState = hostState.activeEditor?.kind === kind ? hostState.activeEditor.getState() : {};
-  if (!hostState.activeEditor) {
+  if (kind === "legacy") {
+    setStatus(
+      "loading",
+      "正在转换旧格式文档…",
+      "Converting legacy document…",
+    );
+  } else if (!hostState.activeEditor) {
     setStatus(
       "loading",
       `${kind.toUpperCase()} 文档加载中…`,
@@ -241,13 +391,43 @@ async function handleDocument(doc) {
       onSaveRequest: () => void flushSync(),
     };
 
-    const loadMount = EDITOR_LOADERS[kind];
-    if (!loadMount) {
-      throw new Error(`No editor loader for format: ${kind}`);
+    let nextEditor;
+    if (kind === "legacy") {
+      let converted;
+      try {
+        converted = await requestLegacyConversion("toOoxml", doc.fileType, content.bytes);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        throw new Error(`${t("旧格式转换失败：", "Legacy conversion failed: ")}${detail}`);
+      }
+      if (seq !== hostState.loadSeq) return;
+      const convertedKind = detectFormat(converted.fileType);
+      const loadConverted = convertedKind ? EDITOR_LOADERS[convertedKind] : null;
+      if (!loadConverted) {
+        throw new Error(
+          t(
+            `旧格式转换结果不受支持：${converted.fileType}`,
+            `Unsupported legacy conversion output: ${converted.fileType}`,
+          ),
+        );
+      }
+      const mountConverted = await loadConverted();
+      if (seq !== hostState.loadSeq) return;
+      const inner = await mountConverted(tempHost, {
+        ...mountOpts,
+        bytes: converted.bytes,
+        fileType: doc.fileType,
+      });
+      nextEditor = wrapLegacyEditor(inner, doc.fileType);
+    } else {
+      const loadMount = EDITOR_LOADERS[kind];
+      if (!loadMount) {
+        throw new Error(`No editor loader for format: ${kind}`);
+      }
+      const mountEditor = await loadMount();
+      if (seq !== hostState.loadSeq) return;
+      nextEditor = await mountEditor(tempHost, mountOpts);
     }
-    const mountEditor = await loadMount();
-    if (seq !== hostState.loadSeq) return;
-    const nextEditor = await mountEditor(tempHost, mountOpts);
 
     if (seq !== hostState.loadSeq) {
       nextEditor.dispose();
