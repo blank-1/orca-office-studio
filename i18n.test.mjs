@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import test from "node:test";
+ import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { friendlyConverter } from "./editor/i18n.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EDITOR = path.join(ROOT, "editor");
@@ -50,4 +51,15 @@ test("all static Chinese UI strings have English translations", () => {
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test("converter identifiers display friendly Office/WPS/LibreOffice names", () => {
+  assert.equal(friendlyConverter("powerpoint"), "Microsoft PowerPoint");
+  assert.equal(friendlyConverter("WORD"), "Microsoft Word");
+  assert.equal(friendlyConverter("excel"), "Microsoft Excel");
+  assert.equal(friendlyConverter("kwps"), "WPS Office");
+  assert.equal(friendlyConverter("ket"), "WPS Office");
+  assert.equal(friendlyConverter("KWPP"), "WPS Office");
+  assert.equal(friendlyConverter("soffice"), "LibreOffice");
+  assert.equal(friendlyConverter(""), "Office");
 });

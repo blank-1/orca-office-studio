@@ -36,7 +36,9 @@ if ($Kind -eq 'word') {
         $doc.SaveAs($OutputPath, $SaveFormat)
       }
       $doc.Close($false)
-      Write-Output "CONVERTER=$($prog.ToLower().Replace('.application',''))"
+      $converterName = $prog.ToLower().Replace('.application','')
+      if ($prog -like 'K*') { $converterName = 'wps' }
+      Write-Output "CONVERTER=$converterName"
       Close-Com $app
       exit 0
     } catch {
@@ -60,7 +62,9 @@ if ($Kind -eq 'excel') {
       $workbook = $app.Workbooks.Open($InputPath, 0, $true)
       $workbook.SaveAs($OutputPath, $SaveFormat)
       $workbook.Close($false)
-      Write-Output "CONVERTER=$($prog.ToLower().Replace('.application',''))"
+      $converterName = $prog.ToLower().Replace('.application','')
+      if ($prog -like 'K*') { $converterName = 'wps' }
+      Write-Output "CONVERTER=$converterName"
       Close-Com $app
       exit 0
     } catch {
@@ -82,7 +86,9 @@ if ($Kind -eq 'ppt') {
       $presentation = $app.Presentations.Open($InputPath, -1, 0, 0)
       $presentation.SaveAs($OutputPath, $SaveFormat)
       $presentation.Close()
-      Write-Output "CONVERTER=$($prog.ToLower().Replace('.application',''))"
+      $converterName = $prog.ToLower().Replace('.application','')
+      if ($prog -like 'K*') { $converterName = 'wps' }
+      Write-Output "CONVERTER=$converterName"
       Close-Com $app
       exit 0
     } catch {

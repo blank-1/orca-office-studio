@@ -4,7 +4,7 @@
  * into dedicated lossless OOXML editors and syncs binary bytes with Orca.
  */
 
-import { applyI18n, getLang, initI18n, onLanguageChange, setLang, t } from "./i18n.mjs";
+import { applyI18n, friendlyConverter, getLang, initI18n, onLanguageChange, setLang, t } from "./i18n.mjs";
 import { ICONS } from "./icons.mjs";
 
 // Load only the editor implementation needed by the opened format.
@@ -219,17 +219,6 @@ function sourceBaseName(doc) {
   const leaf = raw.split(/[\\/]/).pop() || "";
   const base = leaf.replace(/\.[^.]+$/, "").trim();
   return (base.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 80) || "document");
-}
-
-function friendlyConverter(converter) {
-  const key = String(converter || "").trim().toLowerCase();
-  if (key === "word") return "Microsoft Word";
-  if (key === "excel") return "Microsoft Excel";
-  if (key === "powerpoint") return "Microsoft PowerPoint";
-  if (key === "libreoffice" || key === "soffice") return "LibreOffice";
-  if (key === "wps") return "WPS Office";
-  if (key === "office") return "Microsoft Office";
-  return converter || "Office";
 }
 
 const MODERN_EXT_BY_LEGACY = Object.freeze({

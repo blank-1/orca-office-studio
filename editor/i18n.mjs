@@ -35,6 +35,18 @@ export function t(zh, en) {
   return currentLang === "zh" ? zh : en;
 }
 
+/** Convert worker converter identifiers into user-facing engine names. */
+export function friendlyConverter(converter) {
+  const key = String(converter || "").trim().toLowerCase();
+  if (key === "word") return "Microsoft Word";
+  if (key === "excel") return "Microsoft Excel";
+  if (key === "powerpoint") return "Microsoft PowerPoint";
+  if (key === "libreoffice" || key === "soffice") return "LibreOffice";
+  if (key === "wps" || key === "kwps" || key === "ket" || key === "kwpp") return "WPS Office";
+  if (key === "office") return "Microsoft Office";
+  return converter || "Office";
+}
+
 export async function initI18n() {
   let saved = null;
   try {
@@ -140,20 +152,9 @@ const EN = {
   "图片": "image",
   "链接文字": "link text",
 
-  // PDF viewer
-  "正在加载 PDF…": "Loading PDF…",
-  "上一页": "Previous page",
-  "向左旋转": "Rotate left",
-  "向右旋转": "Rotate right",
-  "下一页": "Next page",
-  "页码": "Page number",
-  "适应宽度": "Fit width",
-  "无法打开 PDF 文档。": "Unable to open PDF document.",
-
   // XMind viewer
   "0 主题": "0 topics",
   "适应窗口": "Fit window",
-  "适应页面": "Fit page",
   "展开全部": "Expand all",
   "折叠全部": "Collapse all",
   "正在加载 XMind…": "Loading XMind…",
@@ -161,11 +162,7 @@ const EN = {
   "未命名": "Untitled",
   "未找到思维导图内容": "No mind map content found",
 
-  // Draw.io / Excalidraw viewers
-  "正在加载 Draw.io…": "Loading Draw.io…",
-  "无法打开 Draw.io 文件。": "Unable to open Draw.io file.",
-  "0 图形": "0 shapes",
-  "未找到图形内容": "No diagram content found",
+  // Excalidraw viewer
   "正在加载 Excalidraw…": "Loading Excalidraw…",
   "无法打开 Excalidraw 文件。": "Unable to open Excalidraw file.",
   "0 元素": "0 elements",
@@ -177,14 +174,6 @@ const EN = {
   "两": "J",
   "上": "T",
   "下": "B",
-  "⇤左": "⇤L",
-  "右⇥": "R⇥",
-  "↔中": "↔C",
-  "↕中": "↕M",
-  "↔居中": "↔C",
-  "↕居中": "↕M",
-  "⇡上": "⇡T",
-  "下⇣": "B⇣",
 
   // DOCX
   "0 个段落": "0 paragraphs",
@@ -224,7 +213,6 @@ const EN = {
   "减少缩进": "Decrease indent",
   "增加缩进": "Increase indent",
   "水平左对齐": "Align left",
-  "水平居中": "Center",
   "水平右对齐": "Align right",
   "单元格顶对齐": "Align cell top",
   "单元格垂直居中": "Center cell vertically",
@@ -235,8 +223,6 @@ const EN = {
   "+ 表格": "+ Table",
   "列宽": "Col W",
   "行高": "Row H",
-  "+ 行": "+ Row",
-  "− 行": "− Row",
   "切换目录": "Toggle outline",
   "目录": "Outline",
   "搜索文档文本及表格…": "Search document text and tables…",
@@ -260,11 +246,8 @@ const EN = {
   "单元格居中": "Center cell",
   "单元格右对齐": "Align cell right",
   "在当前行上方插入": "Insert above current row",
-  "+ 插入行": "+ Insert row",
   "删除当前行": "Delete current row",
-  "− 删除行": "− Delete row",
   "清空单元格 (Delete)": "Clear cell (Delete)",
-  "清除内容": "Clear",
   "自动求和 (Alt+=)": "AutoSum (Alt+=)",
   "重命名当前工作表": "Rename current sheet",
   "输入值或公式(=SUM(A1:A5))，按 Enter…": "Enter a value or formula (=SUM(A1:A5)), then press Enter…",
@@ -294,7 +277,6 @@ const EN = {
   "添加箭头线": "Add arrow line",
   "+ 箭头": "+ Arrow",
   "添加 3×3 表格": "Add 3×3 table",
-  "+ 表格": "+ Table",
   "插入图片文件": "Insert image file",
   "+ 图片": "+ Image",
   "幻灯片背景色": "Slide background",
@@ -319,7 +301,6 @@ const EN = {
   "透明": "None",
   "不透明度": "Opacity",
   "边框颜色": "Line color",
-  "直角矩形": "Sharp rectangle",
   "线条": "Line",
   "线条粗细": "Line width",
   "线条样式": "Line style",
@@ -327,7 +308,6 @@ const EN = {
   "虚线": "Dashed",
   "点线": "Dotted",
   "无边框": "No border",
-  "无线条": "No line",
   "旋转 15°": "Rotate 15°",
   "重置旋转": "Reset rotation",
   "所选单元格背景色": "Selected cell fill",
@@ -335,13 +315,8 @@ const EN = {
   "单元格背景透明": "Transparent cell background",
   "所选列宽(px)": "Selected column width (px)",
   "所选行高(px)": "Selected row height (px)",
-  "+ 列": "+ Col",
-  "− 列": "− Col",
   "左对齐": "Align left",
   "右对齐": "Align right",
-  "水平居中": "Center",
-  "水平左对齐": "Align left",
-  "水平右对齐": "Align right",
   "顶对齐": "Align top",
   "底对齐": "Align bottom",
   "垂直居中": "Center vertically",
@@ -349,8 +324,6 @@ const EN = {
   "垂直底对齐": "Align bottom",
   "水平等距分布 (3 个及以上)": "Distribute horizontally (3+ objects)",
   "垂直等距分布 (3 个及以上)": "Distribute vertically (3+ objects)",
-  "水平分布": "Dist H",
-  "垂直分布": "Dist V",
   "幻灯片水平居中": "Center slide horizontally",
   "幻灯片垂直居中": "Center slide vertically",
   "上移一层": "Bring forward",
@@ -377,19 +350,9 @@ const EN = {
   "重命名": "Rename",
   "删除主题": "Delete topic",
   "新主题": "New topic",
-  "撤销 (Ctrl+Z)": "Undo (Ctrl+Z)",
-  "重做 (Ctrl+Shift+Z)": "Redo (Ctrl+Shift+Z)",
-  "添加矩形": "Add rectangle",
   "添加文本": "Add text",
-  "连接图形": "Connect shapes",
-  "复制图形": "Duplicate shape",
-  "编辑文字": "Edit text",
-  "新形状": "New shape",
   "文本": "Text",
-  "点击目标图形完成连线，点击空白取消": "Select target shape to connect; click empty to cancel",
-  "取消连接": "Cancel connect",
   "编辑备注": "Edit notes",
-  "备注": "Notes",
   "上移主题": "Move topic up",
   "下移主题": "Move topic down",
   "新增画布": "Add sheet",
@@ -403,7 +366,6 @@ const EN = {
   "下一个匹配 (Enter)": "Next match (Enter)",
   "新增子主题 (Tab)": "Add child topic (Tab)",
   "新增同级主题 (Enter)": "Add sibling topic (Enter)",
-  "复制图形 (Ctrl+D)": "Duplicate shape (Ctrl+D)",
   "复制主题 (Ctrl+D)": "Duplicate topic (Ctrl+D)",
   "复制画布": "Duplicate sheet",
   "导出 Markdown": "Export Markdown",
@@ -412,35 +374,14 @@ const EN = {
   "中心主题": "Central Topic",
   "确定": "OK",
   "取消": "Cancel",
-  "页面名称": "Page name",
-  "新增页面": "Add page",
-  "删除页面": "Delete page",
-  "重命名页面": "Rename page",
-  "新页面": "New page",
-  "左对齐": "Align left",
   "水平居中": "Center horizontally",
-  "右对齐": "Align right",
-  "顶对齐": "Align top",
-  "垂直居中": "Center vertically",
-  "底对齐": "Align bottom",
-  "水平分布": "Distribute horizontally",
-  "垂直分布": "Distribute vertically",
-  "上移一层": "Bring forward",
-  "下移一层": "Send backward",
-  "填充颜色": "Fill color",
-  "文字颜色": "Font color",
-  "Draw.io 查看器脚本未加载。": "Draw.io viewer script is not loaded.",
   "表格": "Table",
   "列 1": "Column 1",
   "列 2": "Column 2",
   "内容": "Cell",
   "粗体": "Bold",
-  "删除当前页面？": "Delete current page?",
   "删除当前画布？": "Delete current sheet?",
-  "书签": "Bookmarks",
   "第": "Page",
-  "搜索 PDF…": "Search PDF…",
-  "搜索 PDF (Ctrl+F)": "Search PDF (Ctrl+F)",
   "上一个匹配": "Previous match",
   "下一个匹配": "Next match",
   "1 个块": "1 block",
