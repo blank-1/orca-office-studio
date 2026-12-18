@@ -216,20 +216,6 @@ export function remapClipboardCells(cells, nextId, offset = CLIPBOARD_PASTE_OFFS
   });
 }
 
-const svgIcon = (body) => `<svg viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
-const iconMarkup = (name, fallbackBody) => ICONS[name] || svgIcon(fallbackBody);
-
-// Local fallbacks keep the toolbar functional until matching shared ICONS entries exist.
-const DRAWIO_ICONS = {
-  ellipse: iconMarkup("shapeEllipse", '<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>'),
-  rhombus: iconMarkup("shapeRhombus", '<path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>'),
-  rounded:
-    ICONS.shapeRounded ||
-    ICONS.shapeRect ||
-    svgIcon('<rect x="2.5" y="4" width="11" height="8" rx="1.5"/>'),
-  sharp: iconMarkup("shapeSharpRect", '<rect x="2.5" y="4" width="11" height="8" rx="0.6"/>'),
-};
-
 function countVertices(model) {
   if (!model || !model.cells) return 0;
   let total = 0;
@@ -238,6 +224,326 @@ function countVertices(model) {
     if (cell && model.isVertex(cell)) total++;
   }
   return total;
+}
+
+function sanitizeFilenamePart(value, fallback = "") {
+  const cleaned = String(value ?? "")
+    .normalize("NFC")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[<>:"/\\|?*]+/g, " ")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-.\s]+|[-.\s]+$/g, "")
+    .slice(0, 80)
+    .replace(/[-.\s]+$/g, "");
+  return cleaned || fallback;
+}
+
+/**
+ * Build a safe export filename for a page:
+ * `<doc base>-pageN.svg` (single page) or
+ * `<doc base>-pageN-<sanitized page title>.<ext>` (multi-page).
+ */
+export function buildPageExportFilename(docBase, pageTitle, pageNumber, pageCount, extension = "svg") {
+  const base = sanitizeFilenamePart(docBase, "diagram");
+  const number = Math.max(1, Math.floor(Number(pageNumber) || 1));
+  const ext = sanitizeFilenamePart(String(extension ?? "svg").replace(/^\.+/, ""), "svg").toLowerCase();
+  const count = Math.max(1, Math.floor(Number(pageCount) || 1));
+  const title = sanitizeFilenamePart(pageTitle, "");
+  const parts = [base, `page${number}`];
+  if (count > 1 && title) parts.push(title);
+  return `${parts.join("-")}.${ext}`;
+}
+
+/** Ensure serialized SVG root declares its XML namespaces for standalone files. */
+export function ensureSvgNamespaces(markup) {
+  const text = String(markup ?? "");
+  const match = /<svg\b/i.exec(text);
+  if (!match) return text;
+  const openStart = match.index;
+  const openEnd = text.indexOf(">", openStart);
+  if (openEnd < 0) return text;
+  let open = text.slice(openStart, openEnd);
+  if (!/\sxmlns\s*=/.test(open)) open += ' xmlns="http://www.w3.org/2000/svg"';
+  if (!/\sxmlns:xlink\s*=/.test(open)) open += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
+  return text.slice(0, openStart) + open + text.slice(openEnd);
+}
+
+function getHostSaveAs() {
+  try {
+    if (typeof window === "undefined") return null;
+    const files = window.orca?.files;
+    const saveAs = files?.saveAs;
+    if (!files || typeof saveAs !== "function") return null;
+    if (files.disabled === true || files.enabled === false) return null;
+    if (saveAs.disabled === true || saveAs.enabled === false) return null;
+    return (payload) => saveAs.call(files, payload);
+  } catch {
+    return null;
+  }
+}
+
+function isSafeExportBackground(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === "none" || trimmed.toLowerCase() === "transparent") return false;
+  try {
+    if (window.Graph && typeof window.Graph.isSafeCssColor === "function") {
+      return window.Graph.isSafeCssColor(trimmed);
+    }
+  } catch {
+    // fall through to basic color validation
+  }
+  return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(trimmed) || /^[a-z]{3,30}$/i.test(trimmed);
+}
+
+function resolveExportBackground(graph) {
+  try {
+    const background = graph?.background;
+    return isSafeExportBackground(background) ? background.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseSvgSize(svgText) {
+  try {
+    const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+    if (!doc || doc.getElementsByTagName("parsererror").length) return null;
+    const root = doc.documentElement;
+    if (!root || localTag(root).toLowerCase() !== "svg") return null;
+    const parseLength = (value) => {
+      const match = /^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:px)?\s*$/i.exec(String(value ?? ""));
+      return match ? Number(match[1]) : NaN;
+    };
+    let width = parseLength(root.getAttribute("width"));
+    let height = parseLength(root.getAttribute("height"));
+    const viewBox = String(root.getAttribute("viewBox") || "")
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if ((!Number.isFinite(width) || width <= 0) && viewBox.length === 4 && Number.isFinite(viewBox[2])) {
+      width = viewBox[2];
+    }
+    if ((!Number.isFinite(height) || height <= 0) && viewBox.length === 4 && Number.isFinite(viewBox[3])) {
+      height = viewBox[3];
+    }
+    if (!(width > 0 && height > 0)) return null;
+    return { width, height };
+  } catch {
+    return null;
+  }
+}
+
+function fallbackSvgNode(graph) {
+  let canvas = null;
+  try {
+    canvas = graph?.view?.getCanvas?.();
+  } catch {
+    // ignore and try the container below
+  }
+  let svgEl = null;
+  try {
+    svgEl = canvas?.ownerSVGElement || (localTag(canvas) === "svg" ? canvas : null);
+    if (!svgEl) svgEl = graph?.container?.querySelector?.("svg") || null;
+  } catch {
+    svgEl = null;
+  }
+  if (!svgEl) throw new Error(t("无法生成 SVG。", "Unable to generate SVG."));
+  const clone = svgEl.cloneNode(true);
+  if (localTag(clone).toLowerCase() !== "svg") {
+    throw new Error(t("无法生成 SVG。", "Unable to generate SVG."));
+  }
+  try {
+    if (!parseSvgSize(new XMLSerializer().serializeToString(clone))) {
+      const bounds = graph.getGraphBounds?.();
+      if (bounds && bounds.width > 0 && bounds.height > 0) {
+        const border = 5;
+        const width = Math.ceil(bounds.width + border * 2);
+        const height = Math.ceil(bounds.height + border * 2);
+        clone.setAttribute("viewBox", `${bounds.x - border} ${bounds.y - border} ${width} ${height}`);
+        clone.setAttribute("width", `${width}px`);
+        clone.setAttribute("height", `${height}px`);
+      }
+    }
+  } catch {
+    // keep cloned SVG attributes as-is
+  }
+  return clone;
+}
+
+function createExportSvg(graph) {
+  if (!graph) throw new Error(t("没有可导出的图形。", "No diagram to export."));
+  if (typeof graph.getSvg === "function") {
+    let border = 5;
+    try {
+      const configured = Number(window.Editor?.defaultBorder);
+      if (Number.isFinite(configured) && configured >= 0) border = configured;
+    } catch {
+      // keep default border
+    }
+    const node = graph.getSvg(resolveExportBackground(graph), 1, border, null, null, true);
+    if (node) return node;
+  }
+  return fallbackSvgNode(graph);
+}
+
+function serializeExportSvg(svgNode) {
+  let markup = "";
+  try {
+    markup = new XMLSerializer().serializeToString(svgNode);
+  } catch {
+    markup = "";
+  }
+  if (!markup) {
+    try {
+      markup = window.mxUtils?.getXml?.(svgNode) || "";
+    } catch {
+      markup = "";
+    }
+  }
+  if (!markup) throw new Error(t("无法生成 SVG。", "Unable to generate SVG."));
+  markup = markup.replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
+  markup = ensureSvgNamespaces(markup);
+  let declaration = '<?xml version="1.0" encoding="UTF-8"?>';
+  try {
+    if (typeof window.Graph?.xmlDeclaration === "string" && window.Graph.xmlDeclaration) {
+      declaration = window.Graph.xmlDeclaration;
+    }
+  } catch {
+    // keep default declaration
+  }
+  return `${declaration}\n${markup}`;
+}
+
+function sanitizeSvgForRaster(svgText, dropImages) {
+  try {
+    const doc = new DOMParser().parseFromString(svgText, "image/svg+xml");
+    if (!doc || doc.getElementsByTagName("parsererror").length) return svgText;
+    const root = doc.documentElement;
+    if (!root || localTag(root).toLowerCase() !== "svg") return svgText;
+    const isExternal = (value) => {
+      const trimmed = String(value ?? "").trim();
+      return Boolean(trimmed) && !trimmed.startsWith("#") && !/^data:/i.test(trimmed);
+    };
+    const nodes = Array.from(root.getElementsByTagName("*"));
+    for (const el of nodes) {
+      if (!el || !el.parentNode) continue;
+      const tag = localTag(el).toLowerCase();
+      if (tag === "script") {
+        el.remove();
+        continue;
+      }
+      if (dropImages && (tag === "image" || tag === "feimage" || tag === "foreignobject")) {
+        el.remove();
+        continue;
+      }
+      for (const attr of Array.from(el.attributes || [])) {
+        const name = attr.name.toLowerCase().replace(/^.*:/, "");
+        if (name !== "href" && name !== "src") continue;
+        if (!isExternal(attr.value)) continue;
+        if (tag === "a") continue;
+        if (
+          tag === "image" ||
+          tag === "img" ||
+          tag === "feimage" ||
+          tag === "use" ||
+          tag === "iframe" ||
+          tag === "video" ||
+          tag === "audio" ||
+          tag === "source" ||
+          tag === "embed" ||
+          tag === "object"
+        ) {
+          el.remove();
+          break;
+        }
+      }
+    }
+    return new XMLSerializer().serializeToString(root);
+  } catch {
+    return svgText;
+  }
+}
+
+function loadSvgImage(svgText) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(t("SVG 渲染失败。", "SVG rasterization failed.")));
+    try {
+      const bytes = new TextEncoder().encode(svgText);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+      }
+      img.src = `data:image/svg+xml;base64,${btoa(binary)}`;
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function drawSvgToPngBlob(svgText, backgroundColor) {
+  const img = await loadSvgImage(svgText);
+  const size = parseSvgSize(svgText);
+  const width = size?.width || Number(img.naturalWidth) || 0;
+  const height = size?.height || Number(img.naturalHeight) || 0;
+  if (!(width > 0 && height > 0)) {
+    throw new Error(t("SVG 尺寸无效。", "Invalid SVG dimensions."));
+  }
+  const dpr = Math.max(1, Number(window.devicePixelRatio) || 1);
+  let scale = 2 * dpr;
+  const maxDimension = 16384;
+  const longest = Math.max(width, height);
+  if (longest * scale > maxDimension) scale = Math.max(1, maxDimension / longest);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error(t("无法创建画布。", "Unable to create canvas."));
+  ctx.fillStyle = backgroundColor || "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return await new Promise((resolve, reject) => {
+    try {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error(t("PNG 编码失败。", "PNG encoding failed.")));
+      }, "image/png");
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function rasterizeSvgToPng(svgText, backgroundColor) {
+  const safeSvg = sanitizeSvgForRaster(svgText, false);
+  try {
+    return await drawSvgToPngBlob(safeSvg, backgroundColor);
+  } catch (firstError) {
+    const strippedSvg = sanitizeSvgForRaster(svgText, true);
+    if (!strippedSvg || strippedSvg === safeSvg) throw firstError;
+    try {
+      return await drawSvgToPngBlob(strippedSvg, backgroundColor);
+    } catch (retryError) {
+      throw retryError || firstError;
+    }
+  }
+}
+
+function extractDocumentBaseName(doc) {
+  if (!doc || typeof doc !== "object") return "";
+  for (const key of ["fileName", "filename", "name", "filePath", "path", "uri", "title"]) {
+    const value = doc[key];
+    if (typeof value !== "string" || !value.trim()) continue;
+    const leaf = value.trim().split(/[\\/]/).pop() || "";
+    const stripped = leaf.replace(/\.[^.]+$/, "");
+    if (stripped.trim()) return stripped;
+  }
+  return "";
 }
 
 export async function mountDrawioViewer(
@@ -258,16 +564,20 @@ export async function mountDrawioViewer(
           <button data-act="drawio-fit" class="btn btn-icon icon-btn" title="适应窗口">${ICONS.fit}</button>
           <button data-act="drawio-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
         </div>
+        <div class="toolbar-group" data-role="drawio-export-group">
+          <button data-act="drawio-export-svg" class="btn" disabled>${ICONS.download} SVG</button>
+          <button data-act="drawio-export-png" class="btn" disabled>${ICONS.download} PNG</button>
+        </div>
         <div class="divider drawio-edit-divider" hidden></div>
         <div class="toolbar-group drawio-edit-group" data-role="drawio-edit-group" hidden>
           <button data-act="drawio-undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)">${ICONS.undo}</button>
           <button data-act="drawio-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
           <button data-act="drawio-add-rect" class="btn btn-icon icon-btn" title="添加矩形">${ICONS.shapeRect}</button>
           <button data-act="drawio-add-text" class="btn btn-icon icon-btn" title="添加文本">${ICONS.shapeText}</button>
-          <button data-act="drawio-shape-ellipse" class="btn btn-icon icon-btn" title="圆 / 椭圆">${DRAWIO_ICONS.ellipse}</button>
-          <button data-act="drawio-shape-rhombus" class="btn btn-icon icon-btn" title="菱形">${DRAWIO_ICONS.rhombus}</button>
-          <button data-act="drawio-shape-rounded" class="btn btn-icon icon-btn" title="圆角矩形">${DRAWIO_ICONS.rounded}</button>
-          <button data-act="drawio-shape-rect" class="btn btn-icon icon-btn" title="直角矩形">${DRAWIO_ICONS.sharp}</button>
+          <button data-act="drawio-shape-ellipse" class="btn btn-icon icon-btn" title="圆 / 椭圆">${ICONS.shapeEllipse}</button>
+          <button data-act="drawio-shape-rhombus" class="btn btn-icon icon-btn" title="菱形">${ICONS.shapeRhombus}</button>
+          <button data-act="drawio-shape-rounded" class="btn btn-icon icon-btn" title="圆角矩形">${ICONS.shapeRect}</button>
+          <button data-act="drawio-shape-rect" class="btn btn-icon icon-btn" title="直角矩形">${ICONS.shapeSharpRect}</button>
           <button data-act="drawio-connect" class="btn btn-icon icon-btn" title="连接图形">${ICONS.connect}</button>
           <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形 (Ctrl+D)">${ICONS.duplicate}</button>
           <button data-act="drawio-rename" class="btn btn-icon icon-btn" title="编辑文字">${ICONS.mdEdit}</button>
@@ -284,7 +594,10 @@ export async function mountDrawioViewer(
           <button data-act="drawio-dist-h" class="btn btn-icon icon-btn" title="水平分布">${ICONS.distH}</button>
           <button data-act="drawio-dist-v" class="btn btn-icon icon-btn" title="垂直分布">${ICONS.distV}</button>
           <button data-act="drawio-add-page" class="btn btn-icon icon-btn" title="新增页面">${ICONS.plus}</button>
+          <button data-act="drawio-dup-page" class="btn btn-icon icon-btn">${ICONS.duplicate}</button>
           <button data-act="drawio-rename-page" class="btn btn-icon icon-btn" title="重命名页面">${ICONS.mdEdit}</button>
+          <button data-act="drawio-page-up" class="btn btn-icon icon-btn">${ICONS.arrowUp}</button>
+          <button data-act="drawio-page-down" class="btn btn-icon icon-btn">${ICONS.arrowDown}</button>
           <button data-act="drawio-delete-page" class="btn btn-icon icon-btn" title="删除页面">${ICONS.trash}</button>
           <button data-act="drawio-save" class="btn btn-icon icon-btn" title="保存 (Ctrl+S)">${ICONS.save}</button>
         </div>
@@ -323,6 +636,10 @@ export async function mountDrawioViewer(
   let keyListenerAttached = false;
   let initialRaf = 0;
   let activeModal = null;
+  let exporting = false;
+  let exportNotice = "";
+  let exportNoticeTimer = 0;
+  let docBaseName = "";
 
   const offLanguage = onLanguageChange(() => {
     if (disposed) return;
@@ -536,14 +853,142 @@ export async function mountDrawioViewer(
     return new XMLSerializer().serializeToString(mxfile);
   }
 
+  function setExportNotice(text, duration = 0) {
+    if (exportNoticeTimer) {
+      clearTimeout(exportNoticeTimer);
+      exportNoticeTimer = 0;
+    }
+    exportNotice = text || "";
+    updateHint();
+    if (exportNotice && duration > 0) {
+      exportNoticeTimer = setTimeout(() => {
+        exportNoticeTimer = 0;
+        if (disposed) return;
+        exportNotice = "";
+        updateHint();
+      }, duration);
+    }
+  }
+
   function updateHint() {
     if (!hintEl) return;
+    if (exporting) {
+      hintEl.textContent = t("正在导出…", "Exporting…");
+      return;
+    }
+    if (exportNotice) {
+      hintEl.textContent = exportNotice;
+      return;
+    }
     hintEl.textContent = connectSourceId
       ? t("点击目标图形完成连线，点击空白取消", "Select target shape to connect; click empty to cancel")
       : "";
   }
 
+  function updateExportControls() {
+    const svgBtn = qAct("drawio-export-svg");
+    const pngBtn = qAct("drawio-export-png");
+    if (!svgBtn && !pngBtn) return;
+    const available = Boolean(getHostSaveAs());
+    const ready = Boolean(graph && model && currentPage());
+    const canExport = available && ready && !exporting && !disposed;
+    let baseTitle = "";
+    if (!available) {
+      baseTitle = t("当前环境不支持导出保存", "Export is unavailable in this environment");
+    } else if (exporting) {
+      baseTitle = t("正在导出…", "Exporting…");
+    } else if (!ready) {
+      baseTitle = t("正在加载图形…", "Loading diagram…");
+    }
+    if (svgBtn) {
+      svgBtn.disabled = !canExport;
+      svgBtn.title = baseTitle || t("导出 SVG（当前页面）", "Export SVG (current page)");
+    }
+    if (pngBtn) {
+      pngBtn.disabled = !canExport;
+      pngBtn.title = baseTitle || t("导出 PNG（当前页面）", "Export PNG (current page)");
+    }
+  }
+
+  async function refreshDocumentBaseName() {
+    try {
+      const docApi = window.orca?.document;
+      if (!docApi) return;
+      const direct = extractDocumentBaseName(docApi);
+      if (direct) docBaseName = direct;
+      if (typeof docApi.get === "function") {
+        const doc = await docApi.get();
+        const base = extractDocumentBaseName(doc);
+        if (base) docBaseName = base;
+      }
+    } catch {
+      // Document metadata is optional; filename falls back to "diagram".
+    }
+  }
+
+  async function exportCurrentPage(kind) {
+    if (disposed || exporting) return;
+    if (!graph || !model || !currentPage()) return;
+    const saveAs = getHostSaveAs();
+    if (!saveAs) {
+      updateExportControls();
+      return;
+    }
+    exporting = true;
+    setExportNotice("");
+    updateToolbar();
+    try {
+      if (editable) {
+        try {
+          graph.stopEditing?.(false);
+        } catch {
+          // ignore pending editor shutdown errors
+        }
+      }
+      const svgNode = createExportSvg(graph);
+      const svgText = serializeExportSvg(svgNode);
+      const page = currentPage();
+      const extension = kind === "png" ? "png" : "svg";
+      const filename = buildPageExportFilename(
+        docBaseName || "diagram",
+        page?.title || "",
+        pageIndex + 1,
+        pages.length,
+        extension,
+      );
+      let result;
+      if (kind === "png") {
+        const background = resolveExportBackground(graph) || "#ffffff";
+        const blob = await rasterizeSvgToPng(svgText, background);
+        const data = await blob.arrayBuffer();
+        result = await saveAs({ data, suggestedName: filename, mimeType: "image/png" });
+      } else {
+        const bytes = new TextEncoder().encode(svgText);
+        const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        result = await saveAs({ data, suggestedName: filename, mimeType: "image/svg+xml" });
+      }
+      if (disposed) return;
+      if (result?.status === "cancelled" || result?.status === "canceled") return;
+      setExportNotice(`${t("已导出", "Exported")} ${filename}`, 3500);
+    } catch (err) {
+      if (disposed) return;
+      const code = String(err?.code || "").toLowerCase();
+      if (code === "cancelled" || code === "canceled" || err?.name === "AbortError") return;
+      try {
+        console.error("[orca-office-studio] Draw.io export failed", err);
+      } catch {
+        // ignore console failures
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      setExportNotice(`${t("导出失败：", "Export failed: ")}${message}`, 6000);
+    } finally {
+      exporting = false;
+      if (!disposed) updateToolbar();
+    }
+  }
+
   function updateToolbar() {
+    updateExportControls();
     const cell = graph?.getSelectionCell?.() || null;
     const selection = graph?.getSelectionCells?.() || [];
     const selectedVertices = (selection || []).filter((item) => item && model?.isVertex(item));
@@ -592,7 +1037,14 @@ export async function mountDrawioViewer(
       qAct("drawio-dist-h").disabled = distDisabled;
       qAct("drawio-dist-v").disabled = distDisabled;
       qAct("drawio-add-page").disabled = !originalRootIsMxfile;
+      qAct("drawio-dup-page").disabled = !originalRootIsMxfile || !pages.length;
+      qAct("drawio-dup-page").title = t("复制页面", "Duplicate page");
       qAct("drawio-rename-page").disabled = !pages.length;
+      const canReorder = originalRootIsMxfile && pages.length > 1;
+      qAct("drawio-page-up").disabled = !canReorder || pageIndex <= 0;
+      qAct("drawio-page-up").title = t("上移页面", "Move page up");
+      qAct("drawio-page-down").disabled = !canReorder || pageIndex >= pages.length - 1;
+      qAct("drawio-page-down").title = t("下移页面", "Move page down");
       qAct("drawio-delete-page").disabled = !originalRootIsMxfile || pages.length <= 1;
       syncColorInputs(selectedVertices[0] || (isVertex ? cell : null));
     }
@@ -693,6 +1145,61 @@ export async function mountDrawioViewer(
       message: page?.title || "",
       onConfirm: removeCurrentPage,
     });
+  }
+
+  function nextDiagramId() {
+    const used = new Set();
+    for (const page of pages) {
+      const id = page?.diagramAttrs?.id;
+      if (id) used.add(String(id));
+    }
+    let id = "";
+    do {
+      id = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    } while (!id || used.has(id));
+    return id;
+  }
+
+  function duplicateCurrentPage() {
+    if (!editable || !originalRootIsMxfile || !currentPage()) return;
+    commitPendingEdits();
+    saveCurrentModel();
+    const source = currentPage();
+    const title = `${source.title || t("新页面", "New page")} (copy)`;
+    let modelXml = source.modelXml || "";
+    try {
+      if (modelXml) {
+        const doc = parseXmlDocument(modelXml);
+        modelXml = serializeXml(doc.documentElement);
+      }
+    } catch {
+      modelXml = String(source.modelXml || "");
+    }
+    const copy = {
+      title,
+      modelXml,
+      diagramAttrs: { ...(source.diagramAttrs || {}), id: nextDiagramId(), name: title },
+      modelAttrs: { ...(source.modelAttrs || {}) },
+    };
+    pages.splice(pageIndex + 1, 0, copy);
+    pageIndex += 1;
+    refreshPageSelect();
+    reloadPageViewer();
+    onDirty?.();
+  }
+
+  function moveCurrentPage(delta) {
+    if (!editable || !originalRootIsMxfile || pages.length <= 1) return;
+    const nextIndex = pageIndex + delta;
+    if (!Number.isFinite(nextIndex) || nextIndex < 0 || nextIndex >= pages.length) return;
+    commitPendingEdits();
+    saveCurrentModel();
+    const [page] = pages.splice(pageIndex, 1);
+    pages.splice(nextIndex, 0, page);
+    pageIndex = nextIndex;
+    refreshPageSelect();
+    updateToolbar();
+    onDirty?.();
   }
 
   function insertEdge(sourceId, targetCell) {
@@ -1221,6 +1728,11 @@ export async function mountDrawioViewer(
   qAct("drawio-add-page").addEventListener("click", () => addPage());
   qAct("drawio-rename-page").addEventListener("click", () => renamePage());
   qAct("drawio-delete-page").addEventListener("click", () => deletePage());
+  qAct("drawio-dup-page").addEventListener("click", () => duplicateCurrentPage());
+  qAct("drawio-page-up").addEventListener("click", () => moveCurrentPage(-1));
+  qAct("drawio-page-down").addEventListener("click", () => moveCurrentPage(1));
+  qAct("drawio-export-svg").addEventListener("click", () => void exportCurrentPage("svg"));
+  qAct("drawio-export-png").addEventListener("click", () => void exportCurrentPage("png"));
   fillInputEl?.addEventListener("change", () => {
     applyColorStyle(window.mxConstants?.STYLE_FILLCOLOR || "fillColor", fillInputEl.value);
   });
@@ -1241,6 +1753,9 @@ export async function mountDrawioViewer(
     pageIndex = nextIndex;
     reloadPageViewer();
   });
+
+  updateExportControls();
+  void refreshDocumentBaseName();
 
   let editor;
   try {
@@ -1309,6 +1824,7 @@ export async function mountDrawioViewer(
     refreshPageSelect();
     statusEl.hidden = true;
     hostEl.hidden = false;
+    updateToolbar();
     scheduleInitialViewer();
     if (editable && typeof window !== "undefined") {
       window.addEventListener("keydown", onKeyDown);
@@ -1325,6 +1841,10 @@ export async function mountDrawioViewer(
         offLanguage();
         closeEditorModal();
         cancelAnimationFrame(initialRaf);
+        if (exportNoticeTimer) {
+          clearTimeout(exportNoticeTimer);
+          exportNoticeTimer = 0;
+        }
         if (keyListenerAttached) window.removeEventListener("keydown", onKeyDown);
         viewerSeq++;
         clipboard = null;

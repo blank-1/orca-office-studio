@@ -64,6 +64,18 @@ function inlineMarkdown(raw) {
     const external = /^https?:/i.test(href);
     return `<a href="${escapeHtml(href)}"${external ? ' target="_blank" rel="noreferrer"' : ""}>${label}</a>`;
   });
+  // Autolinks: only safe http(s) URLs inside angle brackets become anchors.
+  s = s.replace(
+    /&lt;(https?:\/\/[^\s&]+(?:&amp;[^\s&]+)*)&gt;/gi,
+    (match, urlEscaped) => {
+      const url = decodeHtmlEntities(urlEscaped);
+      if (!/^https?:\/\//i.test(url) || /[\s"'<>]/.test(url)) return match;
+      code.push(
+        `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${urlEscaped}</a>`,
+      );
+      return `\u0000${code.length - 1}\u0000`;
+    },
+  );
   s = s
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
@@ -82,6 +94,87 @@ function splitTableRow(line) {
 }
 
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const LIST_ITEM_RE = /^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/;
+const HR_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const CODE_LANG_RE = /^[A-Za-z0-9_+#.-]{1,32}$/;
+
+function safeCodeLang(raw) {
+  const token = String(raw ?? "").trim().split(/\s+/)[0] || "";
+  return CODE_LANG_RE.test(token) ? token : "";
+}
+
+function indentWidth(whitespace) {
+  return String(whitespace).replace(/\t/g, "    ").length;
+}
+
+function renderListBlock(rootLists) {
+  const renderList = (list) =>
+    `<${list.type}>${list.items
+      .map((item) => `<li${item.cls}>${item.inner}${renderListBlock(item.children)}</li>`)
+      .join("")}</${list.type}>`;
+  return rootLists.map(renderList).join("");
+}
+
+function buildListBlock(lines, startIndex, interactive) {
+  const rootLists = [];
+  const stack = [];
+  let lineIndex = startIndex;
+  while (lineIndex < lines.length) {
+    const line = lines[lineIndex];
+    if (HR_RE.test(line)) break;
+    const match = line.match(LIST_ITEM_RE);
+    if (!match) break;
+    const indent = indentWidth(match[1]);
+    const type = /^\d/.test(match[2]) ? "ol" : "ul";
+    const content = match[3];
+    const task = content.match(/^\[([ xX])\]\s+(.*)$/);
+    let inner;
+    let cls = "";
+    if (task) {
+      const checked = task[1].toLowerCase() === "x" ? " checked" : "";
+      const disabled = interactive ? "" : " disabled";
+      cls = ' class="md-task"';
+      inner = `<input type="checkbox" data-md-task="${lineIndex}"${disabled}${checked}> ${inlineMarkdown(task[2])}`;
+    } else {
+      inner = inlineMarkdown(content);
+    }
+    const item = { cls, inner, children: [] };
+
+    while (stack.length && indent < stack[stack.length - 1].indent) stack.pop();
+    const top = stack[stack.length - 1];
+    if (top && indent === top.indent) {
+      if (top.type === type) {
+        top.list.items.push(item);
+        top.item = item;
+      } else {
+        stack.pop();
+        const parent = stack[stack.length - 1];
+        const list = { type, items: [item] };
+        if (parent) parent.item.children.push(list);
+        else rootLists.push(list);
+        stack.push({ indent, type, list, item });
+      }
+    } else if (top && indent > top.indent) {
+      let childList = top.item.children[top.item.children.length - 1];
+      if (!childList || childList.type !== type) {
+        childList = { type, items: [] };
+        top.item.children.push(childList);
+      }
+      childList.items.push(item);
+      stack.push({ indent, type, list: childList, item });
+    } else {
+      let list = rootLists[rootLists.length - 1];
+      if (!list || list.type !== type) {
+        list = { type, items: [] };
+        rootLists.push(list);
+      }
+      list.items.push(item);
+      stack.push({ indent, type, list, item });
+    }
+    lineIndex++;
+  }
+  return { html: renderListBlock(rootLists), nextIndex: lineIndex };
+}
 
 /** Convert Markdown text to safe HTML. Exported for tests. */
 export function renderMarkdown(source, options = {}) {
@@ -90,7 +183,7 @@ export function renderMarkdown(source, options = {}) {
   const out = [];
   let inCode = false;
   let codeLines = [];
-  let listType = null;
+  let codeLang = "";
   let paragraph = [];
 
   const closeParagraph = () => {
@@ -98,17 +191,18 @@ export function renderMarkdown(source, options = {}) {
     out.push(`<p>${paragraph.map((line) => inlineMarkdown(line)).join("<br>")}</p>`);
     paragraph = [];
   };
-  const closeList = () => {
-    if (!listType) return;
-    out.push(`</${listType}>`);
-    listType = null;
-  };
-  const openList = (type) => {
-    closeParagraph();
-    if (listType === type) return;
-    closeList();
-    out.push(`<${type}>`);
-    listType = type;
+  const flushCode = () => {
+    const body = escapeHtml(codeLines.join("\n"));
+    if (codeLang) {
+      const langClass = codeLang.replace(/[^A-Za-z0-9_-]/g, "-");
+      out.push(
+        `<div class="md-code-block" data-lang="${escapeHtml(codeLang)}"><span class="md-code-lang language-${langClass}">${escapeHtml(codeLang)}</span><pre><code>${body}</code></pre></div>`,
+      );
+    } else {
+      out.push(`<pre><code>${body}</code></pre>`);
+    }
+    codeLines = [];
+    codeLang = "";
   };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
@@ -116,14 +210,13 @@ export function renderMarkdown(source, options = {}) {
     const fence = line.match(/^\s*```(.*)$/);
     if (fence) {
       if (inCode) {
-        out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-        codeLines = [];
+        flushCode();
         inCode = false;
       } else {
         closeParagraph();
-        closeList();
         inCode = true;
         codeLines = [];
+        codeLang = safeCodeLang(fence[1]);
       }
       continue;
     }
@@ -133,7 +226,6 @@ export function renderMarkdown(source, options = {}) {
     }
     if (!line.trim()) {
       closeParagraph();
-      closeList();
       continue;
     }
     if (
@@ -142,7 +234,6 @@ export function renderMarkdown(source, options = {}) {
       TABLE_SEPARATOR.test(lines[lineIndex + 1])
     ) {
       closeParagraph();
-      closeList();
       const header = splitTableRow(line);
       const spec = splitTableRow(lines[lineIndex + 1]);
       const aligns = header.map((_, index) => {
@@ -186,51 +277,46 @@ export function renderMarkdown(source, options = {}) {
     const heading = line.match(/^\s*(#{1,6})\s+(.*)$/);
     if (heading) {
       closeParagraph();
-      closeList();
       const level = heading[1].length;
       out.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
       continue;
     }
-    if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+    if (HR_RE.test(line)) {
       closeParagraph();
-      closeList();
       out.push("<hr>");
       continue;
     }
-    const quote = line.match(/^\s*>\s?(.*)$/);
-    if (quote) {
-      closeParagraph();
-      closeList();
-      out.push(`<blockquote>${inlineMarkdown(quote[1])}</blockquote>`);
-      continue;
-    }
-    const bullet = line.match(/^\s*[-*+]\s+(.*)$/);
-    if (bullet) {
-      openList("ul");
-      const task = bullet[1].match(/^\[([ xX])\]\s+(.*)$/);
-      if (task) {
-        const checked = task[1].toLowerCase() === "x" ? " checked" : "";
-        const disabled = interactive ? "" : " disabled";
-        out.push(
-          `<li class="md-task"><input type="checkbox" data-md-task="${lineIndex}"${disabled}${checked}> ${inlineMarkdown(task[2])}</li>`,
-        );
-      } else {
-        out.push(`<li>${inlineMarkdown(bullet[1])}</li>`);
+    if (/^\s*>/.test(line)) {
+      const quoteLines = [];
+      let quoteIndex = lineIndex;
+      while (quoteIndex < lines.length) {
+        const quoteMatch = lines[quoteIndex].match(/^\s*>\s?(.*)$/);
+        if (!quoteMatch) break;
+        quoteLines.push(quoteMatch[1]);
+        quoteIndex++;
       }
+      closeParagraph();
+      if (quoteLines.length === 1) {
+        out.push(`<blockquote>${inlineMarkdown(quoteLines[0])}</blockquote>`);
+      } else {
+        out.push(
+          `<blockquote><p>${quoteLines.map((quoteLine) => inlineMarkdown(quoteLine)).join("<br>")}</p></blockquote>`,
+        );
+      }
+      lineIndex = quoteIndex - 1;
       continue;
     }
-    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
-    if (ordered) {
-      openList("ol");
-      out.push(`<li>${inlineMarkdown(ordered[1])}</li>`);
+    if (LIST_ITEM_RE.test(line) && !HR_RE.test(line)) {
+      closeParagraph();
+      const { html, nextIndex } = buildListBlock(lines, lineIndex, interactive);
+      out.push(html);
+      lineIndex = nextIndex - 1;
       continue;
     }
-    closeList();
     paragraph.push(line);
   }
-  if (inCode) out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+  if (inCode) flushCode();
   closeParagraph();
-  closeList();
   return out.join("\n");
 }
 

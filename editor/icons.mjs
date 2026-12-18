@@ -3,7 +3,8 @@
  * 16x16 viewBox, stroke-based so they inherit `currentColor` and theme.
  */
 
-const svg = (body) => `<svg viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+const svg = (body) =>
+  `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const ICONS = {
   undo: svg('<path d="M5.5 4 2.5 7l3 3M2.5 7h6.2a3.8 3.8 0 0 1 0 7.6H6.5"/>'),
@@ -116,6 +117,11 @@ export const ICONS = {
   collapseAll: svg('<path d="M8 6V2M6 3.5 8 6l2-2.5M8 10v4M6 12.5 8 10l2 2.5M2.5 8h11"/>'),
   mdTable: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M2.5 9.5h11M6 3v10M10 3v10"/>'),
   shapeRect: svg('<rect x="2.5" y="4" width="11" height="8" rx="1.5"/>'),
+  shapeEllipse: svg('<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>'),
+  shapeRhombus: svg('<path d="M8 2.2 13.8 8 8 13.8 2.2 8Z"/>'),
+  shapeSharpRect: svg('<rect x="2.5" y="4" width="11" height="8"/>'),
+  fitPage: svg('<rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M5.5 5h1.5M9 5h1.5M5.5 11h1.5M9 11h1.5M5.5 5v1.5M10.5 5v1.5M5.5 11v-1.5M10.5 11v-1.5"/>'),
+  download: svg('<path d="M8 2.5v8M5 7.5l3 3 3-3M3 13.5h10"/>'),
   shapeText: svg('<path d="M3 4h10M8 4v9M5.5 13h5"/>'),
   connect: svg('<rect x="2" y="5" width="4" height="6" rx="1"/><rect x="10" y="5" width="4" height="6" rx="1"/><path d="M6 8h4M8.5 6.5 10 8l-1.5 1.5"/>'),
   note: svg('<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M9.5 2.5V5.5H12.5M6 8h4M6 10.5h4"/>'),

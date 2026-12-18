@@ -15,6 +15,15 @@ const TOPIC_GAP_Y = 14;
 const MAP_PADDING = 32;
 const CHILD_BUCKETS = ["attached", "detached", "summary", "callout"];
 
+function rawNotesText(raw) {
+  const notes = raw?.notes;
+  if (!notes) return "";
+  if (typeof notes === "string") return notes;
+  if (typeof notes.plain?.content === "string") return notes.plain.content;
+  if (typeof notes.content === "string") return notes.content;
+  return "";
+}
+
 function newTopicId() {
   try {
     if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -47,11 +56,7 @@ function topicFromJson(raw) {
     color: "",
     children: [],
   };
-  if (raw.notes) {
-    if (typeof raw.notes === "string") node.notes = raw.notes;
-    else if (raw.notes.plain && typeof raw.notes.plain.content === "string") node.notes = raw.notes.plain.content;
-    else if (typeof raw.notes.content === "string") node.notes = raw.notes.content;
-  }
+  node.notes = rawNotesText(raw);
   const fill = raw.style?.properties?.["svg:fill"];
   if (typeof fill === "string" && fill.startsWith("#")) node.color = normalizeHexColor(fill) || fill;
   const children = raw.children;
@@ -189,6 +194,67 @@ function countTopics(node) {
   return total;
 }
 
+/**
+ * Find topics whose title or notes contain `query` (case-insensitive, trimmed).
+ * Accepts raw modern sheets (`[{ title, rootTopic }]`) or normalized viewer sheets
+ * (`[{ title, root }]`); returns `{ sheetIndex, sheetTitle, path, raw, title, notes, inTitle, inNotes }`.
+ * Paths use the same flattened-child numbering as the viewer (`0`, `0.1`, ...). Never mutates input.
+ */
+export function findTopicMatches(rawData, query) {
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle || !Array.isArray(rawData)) return [];
+  const matches = [];
+  const record = (raw, sheetIndex, sheetTitle, path, title, notes) => {
+    const inTitle = title.toLowerCase().includes(needle);
+    const inNotes = notes.toLowerCase().includes(needle);
+    if (inTitle || inNotes) {
+      matches.push({ sheetIndex, sheetTitle, path, raw, title, notes, inTitle, inNotes });
+    }
+  };
+  const visitNormalized = (node, sheetIndex, sheetTitle, path) => {
+    if (!node || typeof node !== "object") return;
+    record(
+      node._raw || null,
+      sheetIndex,
+      sheetTitle,
+      path,
+      String(node.title ?? "").trim(),
+      String(node.notes ?? ""),
+    );
+    const children = Array.isArray(node.children) ? node.children : [];
+    for (let index = 0; index < children.length; index++) {
+      visitNormalized(children[index], sheetIndex, sheetTitle, `${path}.${index}`);
+    }
+  };
+  const visitRaw = (raw, sheetIndex, sheetTitle, path) => {
+    if (!raw || typeof raw !== "object") return;
+    record(raw, sheetIndex, sheetTitle, path, String(raw.title ?? "").trim(), rawNotesText(raw));
+    const children = raw.children;
+    if (!children || typeof children !== "object") return;
+    let childIndex = 0;
+    for (const key of CHILD_BUCKETS) {
+      const list = children[key];
+      if (!Array.isArray(list)) continue;
+      for (const child of list) {
+        if (!child || typeof child !== "object") continue;
+        visitRaw(child, sheetIndex, sheetTitle, `${path}.${childIndex}`);
+        childIndex++;
+      }
+    }
+  };
+  for (let sheetIndex = 0; sheetIndex < rawData.length; sheetIndex++) {
+    const sheet = rawData[sheetIndex];
+    if (!sheet || typeof sheet !== "object") continue;
+    const sheetTitle = String(sheet.title || `Sheet ${sheetIndex + 1}`);
+    if (sheet.rootTopic && typeof sheet.rootTopic === "object") {
+      visitRaw(sheet.rootTopic, sheetIndex, sheetTitle, "0");
+    } else if (sheet.root && typeof sheet.root === "object") {
+      visitNormalized(sheet.root, sheetIndex, sheetTitle, "0");
+    }
+  }
+  return matches;
+}
+
 function collectCollapsible(node, path, out) {
   for (let index = 0; index < node.children.length; index++) {
     const child = node.children[index];
@@ -210,6 +276,14 @@ export async function mountXmindViewer(
         <span data-role="save-pill" class="save-pill" data-state="saved">只读</span>
         <div class="divider"></div>
         <select data-role="xm-sheet" class="select-ctrl" title="Sheet" data-i18n-skip hidden></select>
+        <div class="divider"></div>
+        <div class="toolbar-group xm-search-group" data-role="xm-search-group">
+          <span class="xm-search-icon" aria-hidden="true">${ICONS.find}</span>
+          <input type="search" data-role="xm-search" class="search-input xm-search-input" placeholder="搜索主题或备注" title="搜索主题或备注 (Ctrl+F)" aria-label="搜索主题或备注" autocomplete="off" spellcheck="false">
+          <span data-role="xm-search-count" class="meta-text xm-search-count" hidden></span>
+          <button data-act="xm-search-prev" class="btn btn-icon icon-btn" title="上一个匹配 (Shift+Enter)" disabled>${ICONS.chevronLeft}</button>
+          <button data-act="xm-search-next" class="btn btn-icon icon-btn" title="下一个匹配 (Enter)" disabled>${ICONS.chevronRight}</button>
+        </div>
         <div class="toolbar-group">
           <button data-act="xm-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="xm-fit" class="btn btn-icon icon-btn" title="适应窗口">${ICONS.fit}</button>
@@ -225,7 +299,7 @@ export async function mountXmindViewer(
           <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
           <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
           <button data-act="xm-note" class="btn btn-icon icon-btn" title="编辑备注">${ICONS.note}</button>
-          <input type="color" data-role="xm-fill" class="xm-color-input" value="#ffffff" title="填充颜色" disabled>
+          <label class="toolbar-color" title="填充颜色"><input type="color" data-role="xm-fill" value="#ffffff" disabled /></label>
           <button data-act="xm-fill-reset" class="btn btn-icon icon-btn" title="无填充" disabled>${ICONS.noFill}</button>
           <button data-act="xm-outdent" class="btn btn-icon icon-btn" title="减少缩进 (Alt+Shift+←)" disabled>${ICONS.chevronLeft}</button>
           <button data-act="xm-indent" class="btn btn-icon icon-btn" title="增加缩进 (Alt+Shift+→)" disabled>${ICONS.chevronRight}</button>
@@ -263,6 +337,8 @@ export async function mountXmindViewer(
   const editGroupEl = rootEl.querySelector('[data-role="xm-edit-group"]');
   const editDividerEl = rootEl.querySelector(".xm-edit-divider");
   const fillInputEl = rootEl.querySelector('[data-role="xm-fill"]');
+  const searchInputEl = rootEl.querySelector('[data-role="xm-search"]');
+  const searchCountEl = rootEl.querySelector('[data-role="xm-search-count"]');
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
   let sheets = [];
@@ -283,6 +359,11 @@ export async function mountXmindViewer(
   let activeModal = null;
   const undoStack = [];
   const redoStack = [];
+  let searchQuery = "";
+  let searchMatches = [];
+  let searchCurrent = null;
+  let searchTimer = 0;
+  let searchPending = false;
 
   const offLanguage = onLanguageChange(() => {
     if (!disposed && sheets.length) renderSheet();
@@ -672,6 +753,7 @@ export async function mountXmindViewer(
         }
       }
     }
+    refreshSearchForDataChange();
     renderSheet();
     onDirty?.();
   }
@@ -762,11 +844,7 @@ export async function mountXmindViewer(
   }
 
   function notesTextOf(raw) {
-    if (!raw?.notes) return "";
-    if (typeof raw.notes === "string") return raw.notes;
-    if (typeof raw.notes.plain?.content === "string") return raw.notes.plain.content;
-    if (typeof raw.notes.content === "string") return raw.notes.content;
-    return "";
+    return rawNotesText(raw);
   }
 
   function editSelectedNotes() {
@@ -909,6 +987,8 @@ export async function mountXmindViewer(
     rebuildSheetsFromRaw();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
     collapsed = new Set();
+    searchCurrent = null;
+    refreshSearchForDataChange();
     renderSheet();
     fitWidth();
     onDirty?.();
@@ -924,6 +1004,8 @@ export async function mountXmindViewer(
     rebuildSheetsFromRaw();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
     collapsed = new Set();
+    searchCurrent = null;
+    refreshSearchForDataChange();
     renderSheet();
     fitWidth();
     onDirty?.();
@@ -962,6 +1044,8 @@ export async function mountXmindViewer(
     redoStack.push(current);
     rebuildSheetsFromRaw();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    refreshSearchForDataChange({ preserveByPath: true });
+    if (searchCurrent?.raw) selectedJson = searchCurrent.raw;
     renderSheet();
     onDirty?.();
   }
@@ -973,6 +1057,8 @@ export async function mountXmindViewer(
     undoStack.push(current);
     rebuildSheetsFromRaw();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
+    refreshSearchForDataChange({ preserveByPath: true });
+    if (searchCurrent?.raw) selectedJson = searchCurrent.raw;
     renderSheet();
     onDirty?.();
   }
@@ -996,8 +1082,175 @@ export async function mountXmindViewer(
     return await zip.generateAsync({ type: "arraybuffer" });
   }
 
+  function searchOrder() {
+    if (searchMatches.length <= 1) return searchMatches.slice();
+    const sameSheet = [];
+    const otherSheets = [];
+    for (const match of searchMatches) {
+      if (match.sheetIndex === sheetIndex) sameSheet.push(match);
+      else otherSheets.push(match);
+    }
+    return sameSheet.concat(otherSheets);
+  }
+
+  function updateSearchUi() {
+    const query = searchQuery.trim();
+    const total = searchMatches.length;
+    if (searchCountEl) {
+      if (!query) {
+        searchCountEl.textContent = "";
+        searchCountEl.hidden = true;
+      } else {
+        const order = searchOrder();
+        const currentIndex = searchCurrent ? order.indexOf(searchCurrent) : -1;
+        searchCountEl.textContent = `${currentIndex >= 0 ? currentIndex + 1 : 0} / ${total}`;
+        searchCountEl.hidden = false;
+      }
+    }
+    const disabled = !query || total === 0;
+    const prevBtn = qAct("xm-search-prev");
+    const nextBtn = qAct("xm-search-next");
+    if (prevBtn) prevBtn.disabled = disabled;
+    if (nextBtn) nextBtn.disabled = disabled;
+  }
+
+  function scrollNodeIntoView(node) {
+    const el = node?.el;
+    if (!el || !viewportEl) return;
+    const vpRect =
+      typeof viewportEl.getBoundingClientRect === "function" ? viewportEl.getBoundingClientRect() : null;
+    const elRect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    let left;
+    let top;
+    if (vpRect && elRect && vpRect.width > 0 && vpRect.height > 0 && elRect.width > 0) {
+      left = viewportEl.scrollLeft + (elRect.left + elRect.width / 2) - (vpRect.left + vpRect.width / 2);
+      top = viewportEl.scrollTop + (elRect.top + elRect.height / 2) - (vpRect.top + vpRect.height / 2);
+    } else {
+      const baseLeft = Number.parseFloat(el.style.left) || 0;
+      const baseTop = Number.parseFloat(el.style.top) || 0;
+      left = (baseLeft + node.w / 2) * zoom - (viewportEl.clientWidth || 0) / 2;
+      top = (baseTop + node.h / 2) * zoom - (viewportEl.clientHeight || 0) / 2;
+    }
+    left = Math.max(0, left);
+    top = Math.max(0, top);
+    if (typeof viewportEl.scrollTo === "function") viewportEl.scrollTo({ left, top });
+    else {
+      viewportEl.scrollLeft = left;
+      viewportEl.scrollTop = top;
+    }
+  }
+
+  function activateSearchMatch(match) {
+    if (!match) return;
+    const sheetChanged = match.sheetIndex !== sheetIndex;
+    sheetIndex = Math.min(Math.max(0, match.sheetIndex), Math.max(0, sheets.length - 1));
+    if (sheetChanged) refreshSheetSelect();
+    collapsed = new Set();
+    if (match.raw) selectedJson = match.raw;
+    searchCurrent = match;
+    renderSheet();
+    const node =
+      (match.raw && findVisibleNode(match.raw)) ||
+      renderedNodes.find((item) => item.path === match.path) ||
+      null;
+    scrollNodeIntoView(node);
+    updateSearchUi();
+  }
+
+  function jumpSearch(direction) {
+    const order = searchOrder();
+    if (!order.length) return;
+    const currentIndex = searchCurrent ? order.indexOf(searchCurrent) : -1;
+    let nextIndex;
+    if (currentIndex < 0) nextIndex = direction < 0 ? order.length - 1 : 0;
+    else nextIndex = (currentIndex + direction + order.length) % order.length;
+    activateSearchMatch(order[nextIndex]);
+  }
+
+  function applySearchQuery() {
+    const query = searchQuery.trim();
+    if (!query) {
+      searchMatches = [];
+      searchCurrent = null;
+      updateSearchUi();
+      renderSheet();
+      return;
+    }
+    const source = Array.isArray(rawData) ? rawData : sheets;
+    searchMatches = findTopicMatches(source, query);
+    searchCurrent = searchMatches.length ? searchOrder()[0] || null : null;
+    if (searchCurrent) {
+      activateSearchMatch(searchCurrent);
+    } else {
+      updateSearchUi();
+      renderSheet();
+    }
+  }
+
+  function refreshSearchForDataChange({ preserveByPath = false } = {}) {
+    const previous = searchCurrent;
+    const query = searchQuery.trim();
+    if (!query) {
+      searchMatches = [];
+      searchCurrent = null;
+      updateSearchUi();
+      return;
+    }
+    const source = Array.isArray(rawData) ? rawData : sheets;
+    searchMatches = findTopicMatches(source, query);
+    let nextCurrent = null;
+    if (previous) {
+      if (previous.raw) nextCurrent = searchMatches.find((match) => match.raw === previous.raw) || null;
+      if (!nextCurrent && preserveByPath) {
+        nextCurrent =
+          searchMatches.find(
+            (match) => match.sheetIndex === previous.sheetIndex && match.path === previous.path,
+          ) || null;
+      }
+    }
+    searchCurrent = nextCurrent;
+    updateSearchUi();
+  }
+
+  function cancelPendingSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    searchPending = false;
+  }
+
+  function flushPendingSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    if (!searchPending) return false;
+    searchPending = false;
+    searchQuery = String(searchInputEl?.value ?? "");
+    applySearchQuery();
+    return true;
+  }
+
+  function clearSearch() {
+    cancelPendingSearch();
+    if (searchInputEl && searchInputEl.value) searchInputEl.value = "";
+    const hadQuery = Boolean(searchQuery.trim()) || searchMatches.length > 0 || Boolean(searchCurrent);
+    searchQuery = "";
+    searchMatches = [];
+    searchCurrent = null;
+    updateSearchUi();
+    if (hadQuery) renderSheet();
+  }
+
+  function focusSearchInput() {
+    if (!searchInputEl) return;
+    try {
+      searchInputEl.focus({ preventScroll: true });
+    } catch {
+      searchInputEl.focus();
+    }
+    if (typeof searchInputEl.select === "function") searchInputEl.select();
+  }
+
   function onKeyDown(event) {
-    if (!editable || disposed) return;
+    if (disposed) return;
     const target = event.target;
     const typing =
       target instanceof HTMLInputElement ||
@@ -1005,6 +1258,12 @@ export async function mountXmindViewer(
       Boolean(target?.isContentEditable);
     const mod = event.ctrlKey || event.metaKey;
     const key = String(event.key || "").toLowerCase();
+    if (mod && !event.altKey && !event.shiftKey && key === "f" && !activeModal) {
+      event.preventDefault();
+      focusSearchInput();
+      return;
+    }
+    if (!editable) return;
     if (!typing && !mod && !event.altKey && event.key === "Tab") {
       event.preventDefault();
       addChildTopic();
@@ -1058,6 +1317,12 @@ export async function mountXmindViewer(
     mapEl.style.width = "";
     mapEl.style.height = "";
     const rootTree = buildVisibleTree(sheet.root, "0");
+    const searchHitPaths = new Set();
+    for (const match of searchMatches) {
+      if (match.sheetIndex === sheetIndex) searchHitPaths.add(match.path);
+    }
+    const currentSearchPath =
+      searchCurrent && searchCurrent.sheetIndex === sheetIndex ? searchCurrent.path : "";
 
     const allNodes = [];
     const assignDepth = (node, depth) => {
@@ -1080,7 +1345,10 @@ export async function mountXmindViewer(
       if (node.depth === 0) el.classList.add("xm-root-node");
       if (node.hasChildren) el.classList.add("xm-has-children");
       if (node.collapsed) el.classList.add("xm-collapsed");
-      if (editable && node.json && node.json === selectedJson) el.classList.add("xm-selected");
+      const isSearchCurrent = Boolean(currentSearchPath) && node.path === currentSearchPath;
+      if (node.json && node.json === selectedJson) el.classList.add("xm-selected");
+      else if (!node.json && isSearchCurrent) el.classList.add("xm-selected");
+      if (searchHitPaths.has(node.path)) el.classList.add("xm-search-hit");
       const label = document.createElement("span");
       label.className = "xm-label";
       label.textContent = node.title || t("未命名", "Untitled");
@@ -1253,6 +1521,7 @@ export async function mountXmindViewer(
     }
     applyZoom();
     updateEditButtons();
+    updateSearchUi();
   }
 
   qAct("xm-zoom-out").addEventListener("click", () => setZoom(zoom / 1.2));
@@ -1291,12 +1560,51 @@ export async function mountXmindViewer(
     commitPendingEdits();
     onSaveRequest?.();
   });
+  qAct("xm-search-prev").addEventListener("click", () => {
+    if (flushPendingSearch()) return;
+    jumpSearch(-1);
+  });
+  qAct("xm-search-next").addEventListener("click", () => {
+    if (flushPendingSearch()) return;
+    jumpSearch(1);
+  });
+  searchInputEl.addEventListener("input", () => {
+    searchPending = true;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = 0;
+      searchPending = false;
+      if (disposed) return;
+      searchQuery = String(searchInputEl.value ?? "");
+      applySearchQuery();
+    }, 120);
+  });
+  searchInputEl.addEventListener("search", () => {
+    if (searchInputEl.value !== searchQuery) {
+      searchPending = true;
+      flushPendingSearch();
+    }
+  });
+  searchInputEl.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (flushPendingSearch()) return;
+      jumpSearch(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      clearSearch();
+      searchInputEl.blur();
+    }
+  });
   sheetSelectEl.addEventListener("change", () => {
     sheetIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), sheets.length - 1);
     collapsed = new Set();
     selectedJson = sheets[sheetIndex]?.root?._raw || null;
     undoStack.length = 0;
     redoStack.length = 0;
+    searchCurrent = null;
+    refreshSearchForDataChange();
     renderSheet();
     fitWidth();
   });
@@ -1355,7 +1663,7 @@ export async function mountXmindViewer(
     viewportEl.hidden = false;
     renderSheet();
     fitWidth();
-    if (editable && typeof window !== "undefined") {
+    if (typeof window !== "undefined") {
       window.addEventListener("keydown", onKeyDown);
       keyListenerAttached = true;
     }

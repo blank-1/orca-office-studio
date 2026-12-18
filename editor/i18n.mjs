@@ -139,6 +139,7 @@ const EN = {
   // XMind viewer
   "0 主题": "0 topics",
   "适应窗口": "Fit window",
+  "适应页面": "Fit page",
   "展开全部": "Expand all",
   "折叠全部": "Collapse all",
   "正在加载 XMind…": "Loading XMind…",
@@ -355,6 +356,10 @@ const EN = {
   "重命名画布": "Rename sheet",
   "减少缩进 (Alt+Shift+←)": "Outdent (Alt+Shift+Left)",
   "增加缩进 (Alt+Shift+→)": "Indent (Alt+Shift+Right)",
+  "搜索主题或备注": "Search topics or notes",
+  "搜索主题或备注 (Ctrl+F)": "Search topics or notes (Ctrl+F)",
+  "上一个匹配 (Shift+Enter)": "Previous match (Shift+Enter)",
+  "下一个匹配 (Enter)": "Next match (Enter)",
   "新增子主题 (Tab)": "Add child topic (Tab)",
   "新增同级主题 (Enter)": "Add sibling topic (Enter)",
   "复制图形 (Ctrl+D)": "Duplicate shape (Ctrl+D)",

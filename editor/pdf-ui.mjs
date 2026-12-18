@@ -38,6 +38,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
         <div class="toolbar-group">
           <button data-act="pdf-zoom-out" class="btn btn-icon icon-btn" title="缩小">${ICONS.minus}</button>
           <button data-act="pdf-fit" class="btn btn-icon icon-btn" title="适应宽度">${ICONS.fit}</button>
+          <button data-act="pdf-fit-page" class="btn btn-icon icon-btn" title="适应页面">${ICONS.fitPage}</button>
           <button data-act="pdf-zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
           <span data-role="pdf-zoom" class="meta-text">100%</span>
         </div>
@@ -67,6 +68,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   let pdf = null;
   let generation = 0;
   let zoom = 1;
+  let fitMode = "width";
   let fitScale = 1;
   let baseWidth = 612;
   let baseHeight = 792;
@@ -259,7 +261,13 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
 
   function layout() {
     if (!slots.length) return;
-    fitScale = Math.max(0.1, (scrollerEl.clientWidth - PADDING * 2) / baseWidth);
+    const widthScale = Math.max(0.1, (scrollerEl.clientWidth - PADDING * 2) / baseWidth);
+    if (fitMode === "page") {
+      const heightScale = Math.max(0.1, (scrollerEl.clientHeight - PADDING * 2) / baseHeight);
+      fitScale = Math.min(widthScale, heightScale);
+    } else {
+      fitScale = widthScale;
+    }
     const s = scale();
     for (const slot of slots) {
       const w = Math.max(1, Math.round(baseWidth * s));
@@ -440,7 +448,14 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   qAct("pdf-next").addEventListener("click", () => goToPage(currentPage + 1));
   qAct("pdf-zoom-out").addEventListener("click", () => setZoom(zoom / 1.25));
   qAct("pdf-zoom-in").addEventListener("click", () => setZoom(zoom * 1.25));
-  qAct("pdf-fit").addEventListener("click", () => setZoom(1));
+  qAct("pdf-fit").addEventListener("click", () => {
+    fitMode = "width";
+    setZoom(1);
+  });
+  qAct("pdf-fit-page").addEventListener("click", () => {
+    fitMode = "page";
+    setZoom(1);
+  });
   pageInputEl.addEventListener("change", () => {
     const value = Number.parseInt(pageInputEl.value, 10);
     if (Number.isFinite(value)) goToPage(value);
