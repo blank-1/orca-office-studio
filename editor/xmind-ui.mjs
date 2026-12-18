@@ -207,8 +207,8 @@ export async function mountXmindViewer(
         <div class="toolbar-group xm-edit-group" data-role="xm-edit-group" hidden>
           <button data-act="xm-undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)">${ICONS.undo}</button>
           <button data-act="xm-redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)">${ICONS.redo}</button>
-          <button data-act="xm-add-child" class="btn btn-icon icon-btn" title="新增子主题">${ICONS.plus}</button>
-          <button data-act="xm-add-sibling" class="btn btn-icon icon-btn" title="新增同级主题">${ICONS.duplicate}</button>
+          <button data-act="xm-add-child" class="btn btn-icon icon-btn" title="新增子主题 (Tab)">${ICONS.plus}</button>
+          <button data-act="xm-add-sibling" class="btn btn-icon icon-btn" title="新增同级主题 (Enter)">${ICONS.duplicate}</button>
           <button data-act="xm-rename" class="btn btn-icon icon-btn" title="重命名">${ICONS.mdEdit}</button>
           <button data-act="xm-delete" class="btn btn-icon icon-btn" title="删除主题">${ICONS.trash}</button>
           <button data-act="xm-note" class="btn btn-icon icon-btn" title="编辑备注">${ICONS.note}</button>
@@ -701,6 +701,15 @@ export async function mountXmindViewer(
     });
   }
 
+  function toggleSelectedCollapse() {
+    if (!selectedJson) return;
+    const node = findVisibleNode(selectedJson);
+    if (!node || !node.hasChildren) return;
+    if (collapsed.has(node.path)) collapsed.delete(node.path);
+    else collapsed.add(node.path);
+    renderSheet();
+  }
+
   function moveSelectedTopic(direction) {
     if (!selectedJson) return;
     const node = findVisibleNode(selectedJson);
@@ -813,6 +822,21 @@ export async function mountXmindViewer(
       Boolean(target?.isContentEditable);
     const mod = event.ctrlKey || event.metaKey;
     const key = String(event.key || "").toLowerCase();
+    if (!typing && !mod && !event.altKey && event.key === "Tab") {
+      event.preventDefault();
+      addChildTopic();
+      return;
+    }
+    if (!typing && !mod && !event.altKey && event.key === "Enter") {
+      event.preventDefault();
+      addSiblingTopic();
+      return;
+    }
+    if (!typing && !mod && !event.altKey && event.key === " ") {
+      event.preventDefault();
+      toggleSelectedCollapse();
+      return;
+    }
     if (mod && key === "s") {
       // Orca's native save shortcut emits editor.flush, which commits and syncs.
       return;

@@ -630,7 +630,7 @@ test("Markdown renderer escapes HTML, blocks javascript URLs and renders common 
   assert.ok(html.includes("<del>删除</del>"));
   assert.ok(html.includes("<code>code</code>"));
   assert.ok(html.includes("<li>项目一</li>"));
-  assert.ok(html.includes('type="checkbox" disabled checked'));
+  assert.ok(html.includes('data-md-task="5" disabled checked'));
   assert.ok(html.includes("<blockquote>引用</blockquote>"));
   assert.ok(html.includes("<pre><code>const a = 1 &lt; 2;</code></pre>"));
   assert.ok(!html.includes("<script>"));
@@ -648,6 +648,16 @@ test("Markdown renders GFM tables with alignment and escaped cells", () => {
   assert.ok(html.includes('<th class="md-align-right">数量</th>'));
   assert.ok(html.includes('<td class="md-align-left"><strong>A</strong></td>'));
   assert.ok(html.includes('<td class="md-align-right">&lt;b&gt;3&lt;/b&gt;</td>'));
+});
+
+test("Markdown interactive task checkboxes carry source line indices only when editable", () => {
+  const staticHtml = renderMarkdown("- [ ] pending");
+  assert.ok(staticHtml.includes("disabled"));
+  assert.ok(staticHtml.includes('data-md-task="0"'));
+  const liveHtml = renderMarkdown("- [x] done\n- [ ] todo", { interactive: true });
+  assert.ok(!liveHtml.includes(" disabled"));
+  assert.ok(liveHtml.includes('data-md-task="0" checked'));
+  assert.ok(liveHtml.includes('data-md-task="1"'));
 });
 
 test("XMind parser reads content.json sheets and attached children", async () => {

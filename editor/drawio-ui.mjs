@@ -93,7 +93,7 @@ export async function mountDrawioViewer(
           <button data-act="drawio-add-rect" class="btn btn-icon icon-btn" title="添加矩形">${ICONS.shapeRect}</button>
           <button data-act="drawio-add-text" class="btn btn-icon icon-btn" title="添加文本">${ICONS.shapeText}</button>
           <button data-act="drawio-connect" class="btn btn-icon icon-btn" title="连接图形">${ICONS.connect}</button>
-          <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形">${ICONS.duplicate}</button>
+          <button data-act="drawio-duplicate" class="btn btn-icon icon-btn" title="复制图形 (Ctrl+D)">${ICONS.duplicate}</button>
           <button data-act="drawio-rename" class="btn btn-icon icon-btn" title="编辑文字">${ICONS.mdEdit}</button>
           <button data-act="drawio-delete" class="btn btn-icon icon-btn" title="删除">${ICONS.trash}</button>
           <label class="toolbar-color" title="填充颜色"><input type="color" data-role="drawio-fill" value="#dae8fc" /></label>
@@ -791,6 +791,9 @@ export async function mountDrawioViewer(
     } else if (mod && key === "y" && !typing) {
       event.preventDefault();
       redo();
+    } else if (mod && key === "d" && !typing) {
+      event.preventDefault();
+      duplicateSelected();
     } else if ((key === "delete" || key === "backspace") && !typing) {
       event.preventDefault();
       deleteSelected();

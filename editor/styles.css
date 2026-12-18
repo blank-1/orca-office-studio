@@ -1209,6 +1209,10 @@ textarea {
   display: none;
 }
 
+.pdf-outline {
+  max-width: 190px;
+}
+
 .pdf-pages {
   display: flex;
   flex-direction: column;

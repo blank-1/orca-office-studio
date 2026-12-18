@@ -351,6 +351,9 @@ const EN = {
   "下移主题": "Move topic down",
   "新增画布": "Add sheet",
   "删除画布": "Delete sheet",
+  "新增子主题 (Tab)": "Add child topic (Tab)",
+  "新增同级主题 (Enter)": "Add sibling topic (Enter)",
+  "复制图形 (Ctrl+D)": "Duplicate shape (Ctrl+D)",
   "新画布": "New sheet",
   "中心主题": "Central Topic",
   "确定": "OK",
@@ -380,6 +383,8 @@ const EN = {
   "粗体": "Bold",
   "删除当前页面？": "Delete current page?",
   "删除当前画布？": "Delete current sheet?",
+  "书签": "Bookmarks",
+  "第": "Page",
 };
 
 const ZH = Object.fromEntries(Object.entries(EN).map(([zh, en]) => [en, zh]));

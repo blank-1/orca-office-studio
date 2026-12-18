@@ -57,7 +57,8 @@ function splitTableRow(line) {
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 
 /** Convert Markdown text to safe HTML. Exported for tests. */
-export function renderMarkdown(source) {
+export function renderMarkdown(source, options = {}) {
+  const interactive = options.interactive === true;
   const lines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   let inCode = false;
@@ -182,7 +183,10 @@ export function renderMarkdown(source) {
       const task = bullet[1].match(/^\[([ xX])\]\s+(.*)$/);
       if (task) {
         const checked = task[1].toLowerCase() === "x" ? " checked" : "";
-        out.push(`<li class="md-task"><input type="checkbox" disabled${checked}> ${inlineMarkdown(task[2])}</li>`);
+        const disabled = interactive ? "" : " disabled";
+        out.push(
+          `<li class="md-task"><input type="checkbox" data-md-task="${lineIndex}"${disabled}${checked}> ${inlineMarkdown(task[2])}</li>`,
+        );
       } else {
         out.push(`<li>${inlineMarkdown(bullet[1])}</li>`);
       }
@@ -272,7 +276,7 @@ export async function mountMarkdownEditor(
   }
 
   function updatePreview() {
-    previewEl.innerHTML = renderMarkdown(textareaEl.value);
+    previewEl.innerHTML = renderMarkdown(textareaEl.value, { interactive: !readOnly });
   }
 
   let previewFrame = 0;
@@ -410,11 +414,70 @@ export async function mountMarkdownEditor(
   }
   saveBtn.addEventListener("click", () => onSaveRequest?.());
   textareaEl.addEventListener("input", handleInput);
+  function insertTabIndent(shift) {
+    if (readOnly) return;
+    const value = textareaEl.value;
+    const start = textareaEl.selectionStart ?? 0;
+    const end = textareaEl.selectionEnd ?? start;
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const nextBreak = value.indexOf("\n", end);
+    const lineEnd = nextBreak === -1 ? value.length : nextBreak;
+    const block = value.slice(lineStart, lineEnd);
+    const lines = block.split("\n");
+    const nextBlock = shift
+      ? lines.map((line) => line.replace(/^(?: {1,2}|\t)/, "")).join("\n")
+      : lines.map((line) => `  ${line}`).join("\n");
+    if (!shift && start === end && lines.length === 1) {
+      textareaEl.setRangeText("  ", start, end, "end");
+    } else {
+      textareaEl.setRangeText(nextBlock, lineStart, lineEnd, "end");
+      textareaEl.setSelectionRange(lineStart, lineStart + nextBlock.length);
+    }
+    textareaEl.focus();
+    handleInput();
+  }
+
+  function continueListOnEnter(event) {
+    if (readOnly || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    const value = textareaEl.value;
+    const start = textareaEl.selectionStart ?? 0;
+    const end = textareaEl.selectionEnd ?? start;
+    const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+    const before = value.slice(lineStart, start);
+    const match = /^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?/.exec(before);
+    if (!match) return false;
+    const lineEnd = value.indexOf("\n", start) === -1 ? value.length : value.indexOf("\n", start);
+    const after = value.slice(start, lineEnd);
+    if (!before.slice(match[0].length).trim() && !after.trim()) {
+      event.preventDefault();
+      textareaEl.setRangeText("", lineStart, lineEnd, "end");
+      textareaEl.focus();
+      handleInput();
+      return true;
+    }
+    const marker = /^[-*+]$/.test(match[2])
+      ? `${match[2]}${match[3] !== undefined ? " [ ]" : ""}`
+      : `${Number.parseInt(match[2], 10) + 1}${match[2].slice(-1)}`;
+    event.preventDefault();
+    textareaEl.setRangeText(`\n${match[1]}${marker} `, start, end, "end");
+    textareaEl.focus();
+    handleInput();
+    return true;
+  }
+
   textareaEl.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (mod && key === "s") {
       // Orca's save shortcut emits editor.flush, which commits and syncs.
+      return;
+    }
+    if (!readOnly && !mod && event.key === "Tab") {
+      event.preventDefault();
+      insertTabIndent(event.shiftKey);
+      return;
+    }
+    if (!mod && !readOnly && event.key === "Enter" && continueListOnEnter(event)) {
       return;
     }
     if (!mod || readOnly) return;
@@ -427,6 +490,23 @@ export async function mountMarkdownEditor(
     }
   });
   previewEl.addEventListener("click", (event) => {
+    const taskInput = event.target?.closest?.("input[data-md-task]");
+    if (taskInput) {
+      event.preventDefault();
+      if (readOnly) return;
+      const lineIndex = Number(taskInput.dataset.mdTask);
+      const lines = textareaEl.value.split("\n");
+      if (Number.isInteger(lineIndex) && typeof lines[lineIndex] === "string") {
+        lines[lineIndex] = lines[lineIndex].replace(
+          /^(\s*[-*+]\s+\[)([ xX])(\])/,
+          (_, lead, mark, tail) => `${lead}${mark.toLowerCase() === "x" ? " " : "x"}${tail}`,
+        );
+        textareaEl.value = lines.join("\n");
+        handleInput();
+        updatePreview();
+      }
+      return;
+    }
     const anchor = event.target?.closest?.("a[href]");
     if (!anchor) return;
     const href = anchor.getAttribute("href") || "";

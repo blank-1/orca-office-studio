@@ -25,6 +25,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
           <input data-role="pdf-page-input" class="size-input" type="number" min="1" value="1" title="页码" />
           <span data-role="pdf-page-total" class="meta-text">/ 0</span>
           <button data-act="pdf-next" class="btn btn-icon icon-btn" title="下一页">${ICONS.chevronRight}</button>
+          <select data-role="pdf-outline" class="select-ctrl pdf-outline" title="书签" data-i18n-skip hidden></select>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
@@ -49,6 +50,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   const statusEl = rootEl.querySelector('[data-role="pdf-status"]');
   const scrollerEl = rootEl.querySelector('[data-role="pdf-scroll"]');
   const pagesEl = rootEl.querySelector('[data-role="pdf-pages"]');
+  const outlineSelectEl = rootEl.querySelector('[data-role="pdf-outline"]');
   const savePillEl = rootEl.querySelector(".save-pill");
   const qAct = (name) => rootEl.querySelector(`[data-act="${name}"]`);
 
@@ -140,6 +142,69 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
   function updatePageIndicator() {
     countEl.textContent = `${currentPage} / ${pdf?.numPages || 0}`;
     if (document.activeElement !== pageInputEl) pageInputEl.value = String(currentPage);
+    if (outlineSelectEl && !outlineSelectEl.hidden) {
+      const match = Array.from(outlineSelectEl.options).find(
+        (option) => Number(option.dataset.page) === currentPage,
+      );
+      outlineSelectEl.value = match ? match.value : "";
+    }
+  }
+
+  async function loadOutline() {
+    if (!pdf) return;
+    try {
+      const outline = await pdf.getOutline();
+      if (!Array.isArray(outline) || !outline.length || disposed) return;
+      const items = [];
+      const walk = async (entries, depth) => {
+        for (const entry of entries || []) {
+          if (disposed || items.length >= 300) return;
+          if (entry?.title && entry.dest) {
+            let dest = entry.dest;
+            if (typeof dest === "string") {
+              try {
+                dest = await pdf.getDestination(dest);
+              } catch {
+                dest = null;
+              }
+            }
+            if (Array.isArray(dest) && dest[0]) {
+              try {
+                const pageIndex = await pdf.getPageIndex(dest[0]);
+                if (Number.isInteger(pageIndex) && pageIndex >= 0) {
+                  items.push({
+                    title: String(entry.title).trim() || `${t("第", "Page")} ${pageIndex + 1}`,
+                    depth,
+                    pageNumber: pageIndex + 1,
+                  });
+                }
+              } catch {
+                // ignore broken destinations
+              }
+            }
+          }
+          if (entry?.items?.length) await walk(entry.items, depth + 1);
+        }
+      };
+      await walk(outline, 0);
+      if (disposed || !items.length) return;
+      outlineSelectEl.textContent = "";
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = t("书签", "Bookmarks");
+      outlineSelectEl.appendChild(placeholder);
+      items.forEach((item, index) => {
+        const option = document.createElement("option");
+        option.value = String(index + 1);
+        option.dataset.page = String(item.pageNumber);
+        option.textContent = `${"　".repeat(Math.min(item.depth, 4))}${item.title}`;
+        outlineSelectEl.appendChild(option);
+      });
+      outlineSelectEl.hidden = false;
+      updatePageIndicator();
+    } catch {
+      outlineSelectEl.hidden = true;
+    }
   }
 
   function goToPage(pageNumber) {
@@ -185,6 +250,11 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
       const value = Number.parseInt(pageInputEl.value, 10);
       if (Number.isFinite(value)) goToPage(value);
     }
+  });
+  outlineSelectEl.addEventListener("change", () => {
+    const option = outlineSelectEl.selectedOptions?.[0];
+    const pageNumber = Number(option?.dataset.page);
+    if (Number.isFinite(pageNumber) && pageNumber > 0) goToPage(pageNumber);
   });
   scrollerEl.addEventListener("scroll", onScroll, { passive: true });
 
@@ -283,6 +353,7 @@ export async function mountPdfViewer(container, { bytes, fileType, readOnly = tr
     }
     // Render the first page eagerly so the tab is not blank before observers fire.
     void renderSlot(slots[0]);
+    void loadOutline();
     editor = {
       kind: "pdf",
       getState: () => ({ pageIndex: Math.max(0, currentPage - 1) }),

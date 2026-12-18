@@ -21,9 +21,9 @@ This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar ico
 | 格式 / Format | 扩展名 / Extensions | 能力 / Capability | 优先级 / Priority |
 | --- | --- | --- | --- |
 | Office | `.pptx .pptm .ppsx .potx .docx .docm .xlsx .xlsm` | 离线编辑、无损保存 / edit & lossless save | default |
-| Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览（标题、列表、任务、引用、代码块、GFM 表格、链接）；分栏/编辑/预览，自动保存 / edit + live preview with GFM tables | option |
-| PDF | `.pdf` | 只读阅读（内置 pdf.js，懒加载渲染、翻页、缩放；PageUp/PageDown 翻页，Ctrl+±/0 缩放） / read-only viewer | option |
-| XMind | `.xmind` | 轻量编辑：新增子/同级主题、重命名、删除、编辑备注、同级上移/下移、撤销/重做、折叠/展开、新增/删除画布、保存 `content.json`；旧版 `content.xml` / 裸 XML 只读 / lightweight editor for `content.json`; legacy XML read-only | default |
+| Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览（标题、列表、任务、引用、代码块、GFM 表格、链接）；任务复选框点击回写源码、Tab/Shift+Tab 缩进、列表回车续行、分栏/编辑/预览，自动保存 / edit + live preview with interactive tasks, tables and smart list/Tab editing | option |
+| PDF | `.pdf` | 只读阅读（内置 pdf.js，懒加载渲染、翻页、缩放、PDF 书签/目录跳转；PageUp/PageDown 翻页，Ctrl+±/0 缩放） / read-only viewer with PDF outline bookmarks | option |
+| XMind | `.xmind` | 轻量编辑：新增子/同级主题（Tab/Enter）、重命名（F2）、删除、编辑备注、同级上移/下移（Alt+↑/↓）、空格折叠、撤销/重做、折叠/展开、新增/删除画布、保存 `content.json`；旧版 `content.xml` / 裸 XML 只读 / lightweight editor for `content.json`; legacy XML read-only | default |
 | Draw.io | `.drawio .dio` | 官方 draw.io 查看器渲染 + mxGraph 编辑：拖动/缩放、双击编辑文字、新增矩形/文本/连线、复制/删除、填充/文字颜色、对齐/分布、撤销/重做、新增/重命名/删除页面、保存 / official viewer rendering + mxGraph editing | default |
 | Excalidraw | `.excalidraw .excalidraw.json` | 只读画板（矩形/椭圆/菱形/线/箭头/文本/手绘/图片，缩放；**需要编辑请安装官方 Excalidraw 插件**） / read-only viewer (use the official Excalidraw plugin for editing) | option |
 
