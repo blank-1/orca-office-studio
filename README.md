@@ -25,9 +25,9 @@ This fork adds a **Chinese / English UI switch** and **WPS-style SVG toolbar ico
 | PDF | `.pdf` | 只读阅读（内置 pdf.js，懒加载渲染、翻页、缩放） / read-only viewer | option |
 | XMind | `.xmind` | 只读思维导图（content.json / content.xml / 旧版 XML，缩放、折叠） / read-only mind map | default |
 | Draw.io | `.drawio .dio` | 只读流程图（未压缩与压缩页面、形状/连线/文字，缩放） / read-only diagram | default |
-| Excalidraw | `.excalidraw` | 只读画板（矩形/椭圆/菱形/线/箭头/文本/手绘/图片，缩放） / read-only scene | default |
+| Excalidraw | `.excalidraw .excalidraw.json` | 只读画板（矩形/椭圆/菱形/线/箭头/文本/手绘/图片，缩放；**需要编辑请安装官方 Excalidraw 插件**） / read-only viewer (use the official Excalidraw plugin for editing) | option |
 
-> Markdown 与 PDF 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图切换中选择本插件；XMind / Draw.io / Excalidraw 为 `default`。
+> Markdown 与 PDF 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图切换中选择本插件；XMind / Draw.io 为 `default`；Excalidraw 查看器为 `option`，编辑使用官方 Excalidraw 插件。
 
 ## Features
 
@@ -65,6 +65,10 @@ To update an existing installation:
 ```bash
 orca plugin update local.pptx-studio
 ```
+
+## 文本格式入口 / Text entry pages
+
+Orca 对 `contentKind: "text"` 的文档不传 `fileType`，因此 Draw.io / Excalidraw / Markdown 使用独立入口页 `editor/drawio.html`、`editor/excalidraw.html`、`editor/markdown.html`（各自设置 `window.__OFFICE_FORMAT__`），其余二进制格式共用 `editor/index.html`。
 
 ## Development & Tests
 

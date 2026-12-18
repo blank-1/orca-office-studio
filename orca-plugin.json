@@ -71,20 +71,21 @@
           ".drawio",
           ".dio"
         ],
-        "entry": "editor/index.html",
+        "entry": "editor/drawio.html",
         "priority": "default",
-        "contentKind": "bytes",
+        "contentKind": "text",
         "frame": "isolated"
       },
       {
         "id": "excalidraw-viewer",
         "title": "Excalidraw Viewer / 画板",
         "extensions": [
-          ".excalidraw"
+          ".excalidraw",
+          ".excalidraw.json"
         ],
-        "entry": "editor/index.html",
-        "priority": "default",
-        "contentKind": "bytes",
+        "entry": "editor/excalidraw.html",
+        "priority": "option",
+        "contentKind": "text",
         "frame": "isolated"
       },
       {
@@ -97,7 +98,7 @@
           ".mkd",
           ".mdx"
         ],
-        "entry": "editor/index.html",
+        "entry": "editor/markdown.html",
         "priority": "option",
         "contentKind": "text",
         "frame": "isolated"

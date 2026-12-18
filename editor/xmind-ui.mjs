@@ -216,6 +216,7 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
   let sheetIndex = 0;
   let collapsed = new Set();
   let zoom = 1;
+  let userZoomed = false;
   let mapWidth = 0;
   let mapHeight = 0;
   let disposed = false;
@@ -230,23 +231,53 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
   }
 
   function applyZoom() {
-    scalerEl.style.width = `${Math.max(1, Math.round(mapWidth * zoom))}px`;
-    scalerEl.style.height = `${Math.max(1, Math.round(mapHeight * zoom))}px`;
+    const scaledW = Math.max(1, Math.round(mapWidth * zoom));
+    const scaledH = Math.max(1, Math.round(mapHeight * zoom));
+    scalerEl.style.width = `${scaledW}px`;
+    scalerEl.style.height = `${scaledH}px`;
     mapEl.style.transform = `scale(${zoom})`;
+    const viewportW = viewportEl.clientWidth || 0;
+    const left = viewportW > scaledW ? Math.floor((viewportW - scaledW) / 2) : 0;
+    scalerEl.style.marginLeft = `${Math.max(12, left)}px`;
+    scalerEl.style.marginTop = "12px";
     zoomEl.textContent = `${Math.round(zoom * 100)}%`;
+  }
+
+  function centerScroll() {
+    const scaledW = mapWidth * zoom;
+    const scaledH = mapHeight * zoom;
+    viewportEl.scrollLeft = Math.max(0, (scaledW - viewportEl.clientWidth) / 2);
+    viewportEl.scrollTop = Math.max(0, (scaledH - viewportEl.clientHeight) / 2);
+  }
+
+  /** Readable default: fit the map width, never below 60% zoom; vertical scroll is expected. */
+  function fitWidth() {
+    if (!mapWidth || !mapHeight) return;
+    const viewportW = viewportEl.clientWidth;
+    if (viewportW < 20) return;
+    zoom = Math.min(1, Math.max(0.6, (viewportW - 32) / mapWidth));
+    userZoomed = false;
+    applyZoom();
+    centerScroll();
   }
 
   function fitToView() {
     if (!mapWidth || !mapHeight) return;
-    const availableW = Math.max(120, viewportEl.clientWidth - 24);
-    const availableH = Math.max(120, viewportEl.clientHeight - 24);
+    const viewportW = viewportEl.clientWidth;
+    const viewportH = viewportEl.clientHeight;
+    if (viewportW < 20 || viewportH < 20) return;
+    const availableW = Math.max(120, viewportW - 24);
+    const availableH = Math.max(120, viewportH - 24);
     zoom = Math.min(1.2, availableW / mapWidth, availableH / mapHeight);
     zoom = Math.max(0.2, zoom);
+    userZoomed = false;
     applyZoom();
+    centerScroll();
   }
 
   function setZoom(next) {
     zoom = Math.min(2.5, Math.max(0.15, next));
+    userZoomed = true;
     applyZoom();
   }
 
@@ -469,7 +500,7 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     sheetIndex = Math.min(Math.max(0, Number(sheetSelectEl.value) || 0), sheets.length - 1);
     collapsed = new Set();
     renderSheet();
-    fitToView();
+    fitWidth();
   });
 
   let editor;
@@ -493,17 +524,22 @@ export async function mountXmindViewer(container, { bytes, fileType, initialShee
     statusEl.hidden = true;
     viewportEl.hidden = false;
     renderSheet();
-    fitToView();
+    fitWidth();
     let fitRaf = 0;
     if (typeof ResizeObserver === "function") {
       const ro = new ResizeObserver(() => {
         if (fitRaf) cancelAnimationFrame(fitRaf);
         fitRaf = requestAnimationFrame(() => {
           fitRaf = 0;
-          if (sheets.length && zoom === 0) fitToView();
+          if (disposed || !sheets.length) return;
+          if (!userZoomed) fitWidth();
+          else applyZoom();
         });
       });
       ro.observe(viewportEl);
+      requestAnimationFrame(() => {
+        if (!disposed && sheets.length && !userZoomed) fitWidth();
+      });
       editor = {
         kind: "xmind",
         getState: () => ({ sheetIndex }),

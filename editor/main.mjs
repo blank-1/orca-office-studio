@@ -178,7 +178,11 @@ async function handleDocument(doc) {
   hostState.version = typeof doc.version === "number" ? doc.version : hostState.version + 1;
   hostState.readOnly = Boolean(doc.readOnly);
 
-  const kind = detectFormat(doc.fileType);
+  const content = doc.content;
+  // Text documents (contentKind: "text") do not carry `fileType` in Orca's frame API;
+  // each text entry page sets window.__OFFICE_FORMAT__ before loading this controller.
+  const hint = typeof window.__OFFICE_FORMAT__ === "string" ? window.__OFFICE_FORMAT__ : null;
+  const kind = detectFormat(doc.fileType) || (hint && FORMAT_MAP[hint]) || (content?.kind === "text" ? "markdown" : null);
   if (!kind) {
     setStatus(
       "error",
@@ -188,8 +192,7 @@ async function handleDocument(doc) {
     return;
   }
 
-  const content = doc.content;
-  const isTextKind = kind === "markdown";
+  const isTextKind = kind === "markdown" || kind === "drawio" || kind === "excalidraw";
   if (isTextKind) {
     if (!content || content.kind !== "text" || typeof content.text !== "string") {
       setStatus(

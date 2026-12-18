@@ -375,7 +375,7 @@ function buildSvg(page) {
   };
 }
 
-export async function mountDrawioViewer(container, { bytes, fileType, initialSheetIndex = 0 }) {
+export async function mountDrawioViewer(container, { text, bytes, fileType, initialSheetIndex = 0 }) {
   container.innerHTML = `
     <div class="editor-root drawio-root">
       <header class="toolbar drawio-toolbar">
@@ -415,8 +415,11 @@ export async function mountDrawioViewer(container, { bytes, fileType, initialShe
   let pages = [];
   let pageIndex = 0;
   let zoom = 1;
+  let userZoomed = false;
   let mapWidth = 400;
   let mapHeight = 300;
+  let resizeObserver = null;
+  let fitFrame = 0;
 
   function setSaveState(kind, label) {
     if (!savePillEl) return;
@@ -425,21 +428,32 @@ export async function mountDrawioViewer(container, { bytes, fileType, initialShe
   }
 
   function applyZoom() {
-    scalerEl.style.width = `${Math.max(1, Math.round(mapWidth * zoom))}px`;
-    scalerEl.style.height = `${Math.max(1, Math.round(mapHeight * zoom))}px`;
+    const scaledW = Math.max(1, Math.round(mapWidth * zoom));
+    const scaledH = Math.max(1, Math.round(mapHeight * zoom));
+    scalerEl.style.width = `${scaledW}px`;
+    scalerEl.style.height = `${scaledH}px`;
     canvasEl.style.transform = `scale(${zoom})`;
+    const viewportW = viewportEl.clientWidth || 0;
+    const left = viewportW > scaledW ? Math.floor((viewportW - scaledW) / 2) : 0;
+    scalerEl.style.marginLeft = `${Math.max(12, left)}px`;
+    scalerEl.style.marginTop = "12px";
     zoomEl.textContent = `${Math.round(zoom * 100)}%`;
   }
 
   function fitToView() {
-    const availableW = Math.max(120, viewportEl.clientWidth - 24);
-    const availableH = Math.max(120, viewportEl.clientHeight - 24);
+    const viewportW = viewportEl.clientWidth;
+    const viewportH = viewportEl.clientHeight;
+    if (viewportW < 20 || viewportH < 20) return;
+    const availableW = Math.max(120, viewportW - 24);
+    const availableH = Math.max(120, viewportH - 24);
     zoom = Math.max(0.15, Math.min(1.25, availableW / Math.max(1, mapWidth), availableH / Math.max(1, mapHeight)));
+    userZoomed = false;
     applyZoom();
   }
 
   function setZoom(next) {
     zoom = Math.min(4, Math.max(0.1, next));
+    userZoomed = true;
     applyZoom();
   }
 
@@ -471,8 +485,11 @@ export async function mountDrawioViewer(container, { bytes, fileType, initialShe
 
   let editor;
   try {
-    const text = new TextDecoder("utf-8").decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
-    const doc = parseXmlDocument(text);
+    const xmlText =
+      typeof text === "string"
+        ? text
+        : new TextDecoder("utf-8").decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    const doc = parseXmlDocument(xmlText);
     const root = doc.documentElement;
     const diagrams = localTag(root) === "mxfile" ? childEls(root, "diagram") : [];
     if (diagrams.length) {
@@ -505,6 +522,19 @@ export async function mountDrawioViewer(container, { bytes, fileType, initialShe
     viewportEl.hidden = false;
     renderPage();
     fitToView();
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(() => {
+        if (fitFrame) cancelAnimationFrame(fitFrame);
+        fitFrame = requestAnimationFrame(() => {
+          fitFrame = 0;
+          if (!disposed && pages.length && !userZoomed) fitToView();
+        });
+      });
+      resizeObserver.observe(viewportEl);
+    }
+    requestAnimationFrame(() => {
+      if (!disposed && !userZoomed) fitToView();
+    });
     editor = {
       kind: "drawio",
       getState: () => ({ sheetIndex: pageIndex }),
@@ -512,6 +542,8 @@ export async function mountDrawioViewer(container, { bytes, fileType, initialShe
       commitPendingEdits: () => {},
       dispose: () => {
         disposed = true;
+        cancelAnimationFrame(fitFrame);
+        resizeObserver?.disconnect();
         rootEl.remove();
       },
     };

@@ -37,7 +37,7 @@ export function parseExcalidraw(text) {
   };
 }
 
-export async function mountExcalidrawViewer(container, { bytes, fileType }) {
+export async function mountExcalidrawViewer(container, { text: inputText, bytes, fileType }) {
   container.innerHTML = `
     <div class="editor-root exc-root">
       <header class="toolbar exc-toolbar">
@@ -73,10 +73,13 @@ export async function mountExcalidrawViewer(container, { bytes, fileType }) {
 
   let disposed = false;
   let zoom = 1;
+  let userZoomed = false;
   let mapWidth = 400;
   let mapHeight = 300;
   let naturalWidth = 400;
   let naturalHeight = 300;
+  let resizeObserver = null;
+  let fitFrame = 0;
 
   function setSaveState(kind, label) {
     if (!savePillEl) return;
@@ -85,21 +88,32 @@ export async function mountExcalidrawViewer(container, { bytes, fileType }) {
   }
 
   function applyZoom() {
-    scalerEl.style.width = `${Math.max(1, Math.round(mapWidth * zoom))}px`;
-    scalerEl.style.height = `${Math.max(1, Math.round(mapHeight * zoom))}px`;
+    const scaledW = Math.max(1, Math.round(mapWidth * zoom));
+    const scaledH = Math.max(1, Math.round(mapHeight * zoom));
+    scalerEl.style.width = `${scaledW}px`;
+    scalerEl.style.height = `${scaledH}px`;
     canvasEl.style.transform = `scale(${zoom})`;
+    const viewportW = viewportEl.clientWidth || 0;
+    const left = viewportW > scaledW ? Math.floor((viewportW - scaledW) / 2) : 0;
+    scalerEl.style.marginLeft = `${Math.max(12, left)}px`;
+    scalerEl.style.marginTop = "12px";
     zoomEl.textContent = `${Math.round(zoom * 100)}%`;
   }
 
   function fitToView() {
-    const availableW = Math.max(120, viewportEl.clientWidth - 24);
-    const availableH = Math.max(120, viewportEl.clientHeight - 24);
+    const viewportW = viewportEl.clientWidth;
+    const viewportH = viewportEl.clientHeight;
+    if (viewportW < 20 || viewportH < 20) return;
+    const availableW = Math.max(120, viewportW - 24);
+    const availableH = Math.max(120, viewportH - 24);
     zoom = Math.max(0.15, Math.min(1.2, availableW / Math.max(1, mapWidth), availableH / Math.max(1, mapHeight)));
+    userZoomed = false;
     applyZoom();
   }
 
   function setZoom(next) {
     zoom = Math.min(4, Math.max(0.1, next));
+    userZoomed = true;
     applyZoom();
   }
 
@@ -269,7 +283,10 @@ export async function mountExcalidrawViewer(container, { bytes, fileType }) {
 
   let editor;
   try {
-    const text = new TextDecoder("utf-8").decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    const text =
+      typeof inputText === "string"
+        ? inputText
+        : new TextDecoder("utf-8").decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
     const scene = parseExcalidraw(text);
     if (disposed) {
       return { kind: "excalidraw", getState: () => ({}), setSaveState, commitPendingEdits() {}, dispose() {} };
@@ -278,6 +295,19 @@ export async function mountExcalidrawViewer(container, { bytes, fileType }) {
     viewportEl.hidden = false;
     renderScene(scene);
     fitToView();
+    if (typeof ResizeObserver === "function") {
+      resizeObserver = new ResizeObserver(() => {
+        if (fitFrame) cancelAnimationFrame(fitFrame);
+        fitFrame = requestAnimationFrame(() => {
+          fitFrame = 0;
+          if (!disposed && !userZoomed) fitToView();
+        });
+      });
+      resizeObserver.observe(viewportEl);
+    }
+    requestAnimationFrame(() => {
+      if (!disposed && !userZoomed) fitToView();
+    });
     editor = {
       kind: "excalidraw",
       getState: () => ({}),
@@ -285,6 +315,8 @@ export async function mountExcalidrawViewer(container, { bytes, fileType }) {
       commitPendingEdits: () => {},
       dispose: () => {
         disposed = true;
+        cancelAnimationFrame(fitFrame);
+        resizeObserver?.disconnect();
         rootEl.remove();
       },
     };
