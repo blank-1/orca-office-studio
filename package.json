@@ -1,0 +1,12 @@
+{
+  "name": "orca-office-studio",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Offline document and diagram editors for Orca.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test index.test.mjs drawio-extra.test.mjs markdown-extra.test.mjs markdown-blocks-extra.test.mjs xmind-search.test.mjs xmind-extra.test.mjs i18n.test.mjs pdf-layout.test.mjs",
+    "verify:vendor": "node scripts/verify-vendor.mjs"
+  }
+}
