@@ -1,7 +1,8 @@
 /**
  * Legacy Office (.doc/.dot/.xls/.xlt/.ppt/.pps/.pot) conversion service for the
- * trusted worker. Converts legacy binaries to macro-enabled OOXML for editing and
- * converts edited OOXML back to the original legacy format.
+ * trusted worker. Converts legacy binaries to macro-enabled OOXML for editing,
+ * converts edited OOXML back to the original legacy format, and can export a
+ * macro-free modern OOXML copy (.docx/.xlsx/.pptx).
  */
 
 import { execFile } from "node:child_process";
@@ -21,7 +22,7 @@ const MAX_INPUT_BYTES = 128 * 1024 * 1024;
 export const CONVERSION_CHUNK_BYTES = 16 * 1024;
 
 /**
- * @typedef {'toOoxml'|'fromOoxml'} ConversionDirection
+ * @typedef {'toOoxml'|'fromOoxml'|'toModern'} ConversionDirection
  * @typedef {{kind:'word'|'excel'|'ppt', ooxmlType:string, saveFormat:number}} LegacySpec
  */
 
@@ -37,6 +38,11 @@ const LEGACY_SPECS = Object.freeze({
 });
 
 const OOXML_SAVE_FORMATS = Object.freeze({ word: 13, excel: 52, ppt: 25 });
+const MODERN_OOXML = Object.freeze({
+  word: { outputType: "docx", saveFormat: 12 },
+  excel: { outputType: "xlsx", saveFormat: 51 },
+  ppt: { outputType: "pptx", saveFormat: 24 },
+});
 
 export const LEGACY_EXTENSIONS = Object.freeze(Object.keys(LEGACY_SPECS));
 
@@ -51,7 +57,17 @@ export function normalizeLegacyFileType(fileType) {
 export function legacyConversionPlan(fileType, direction) {
   const ext = normalizeLegacyFileType(fileType);
   const spec = LEGACY_SPECS[ext];
-  if (!spec || (direction !== "toOoxml" && direction !== "fromOoxml")) return null;
+  if (!spec || !["toOoxml", "fromOoxml", "toModern"].includes(direction)) return null;
+  if (direction === "toModern") {
+    const modern = MODERN_OOXML[spec.kind];
+    return {
+      ...spec,
+      ext,
+      saveFormat: modern.saveFormat,
+      inputType: spec.ooxmlType,
+      outputType: modern.outputType,
+    };
+  }
   const saveFormat = direction === "toOoxml" ? OOXML_SAVE_FORMATS[spec.kind] : spec.saveFormat;
   const inputType = direction === "toOoxml" ? ext : spec.ooxmlType;
   const outputType = direction === "toOoxml" ? spec.ooxmlType : ext;
@@ -210,7 +226,7 @@ function pickConverterOrder(plan) {
 
 /** Convert a legacy file buffer in either direction. Exported for worker/tests. */
 export async function convertLegacyBuffer({ direction, fileType, bytes, options = {} }) {
-  if (direction !== "toOoxml" && direction !== "fromOoxml") {
+  if (!["toOoxml", "fromOoxml", "toModern"].includes(direction)) {
     throw new Error(`Unsupported conversion direction: ${String(direction)}`);
   }
   const plan = legacyConversionPlan(fileType, direction);

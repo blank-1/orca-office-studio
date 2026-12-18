@@ -22,6 +22,8 @@ const modeRootEl = document.getElementById("mode-root");
 
 const DEBOUNCE_SYNC_MS = 350;
 
+const OFFICE_EDITOR_KINDS = new Set(["pptx", "docx", "xlsx"]);
+
 const FORMAT_MAP = Object.freeze({
   pptx: "pptx",
   pptm: "pptx",
@@ -230,42 +232,84 @@ function friendlyConverter(converter) {
   return converter || "Office";
 }
 
-function modernOfficeMime(ext) {
-  const type = cleanFileType(ext);
-  if (type === "docm") return "application/vnd.ms-word.document.macroEnabled.12";
-  if (type === "xlsm") return "application/vnd.ms-excel.sheet.macroEnabled.12";
-  if (type === "pptm") return "application/vnd.ms-powerpoint.presentation.macroEnabled.12";
-  return "application/octet-stream";
+const MODERN_EXT_BY_LEGACY = Object.freeze({
+  doc: "docx",
+  dot: "docx",
+  xls: "xlsx",
+  xlt: "xlsx",
+  ppt: "pptx",
+  pps: "pptx",
+  pot: "pptx",
+});
+
+const OFFICE_MIME_BY_EXT = Object.freeze({
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  docm: "application/vnd.ms-word.document.macroEnabled.12",
+  dotx: "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+  dotm: "application/vnd.ms-word.template.macroEnabled.12",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
+  xltx: "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
+  xltm: "application/vnd.ms-excel.template.macroEnabled.12",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  pptm: "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+  ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+  ppsm: "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
+  potx: "application/vnd.openxmlformats-officedocument.presentationml.template",
+  potm: "application/vnd.ms-powerpoint.template.macroEnabled.12",
+});
+
+function modernExtForLegacy(fileType) {
+  const clean = cleanFileType(fileType);
+  return MODERN_EXT_BY_LEGACY[clean] || clean;
 }
 
-function decorateLegacyEditor(container, editor, meta) {
+function officeMimeType(ext) {
+  return OFFICE_MIME_BY_EXT[cleanFileType(ext)] || "application/octet-stream";
+}
+
+function decorateOfficeBar(container, meta) {
   const rootEl = container.querySelector(".editor-root");
   const toolbarEl = rootEl?.querySelector(".toolbar");
   if (!rootEl || !toolbarEl) return null;
+  const legacy = meta.mode === "legacy";
+  const mode = legacy ? "legacy" : "standard";
   const originalExt = cleanFileType(meta.originalFileType).toUpperCase();
-  const modernExt = cleanFileType(meta.convertedType).toUpperCase();
-  const engine = friendlyConverter(meta.converter);
+  const targetExt = cleanFileType(meta.targetType).toUpperCase();
+  const tagText = legacy ? "兼容模式" : "标准模式";
+  const summaryText = legacy
+    ? "旧格式编辑 · 保存时自动写回原格式"
+    : "OOXML 直接编辑 · 保存时原样写回";
+  const engineLabel = legacy ? "转换引擎" : "编辑引擎";
+  const actionText = legacy ? "另存为新版" : "另存为副本";
+  const actionTitle = legacy ? "另存为新版 Office 格式" : "另存为 Office 副本";
 
-  rootEl.classList.add("legacy-mode");
+  rootEl.classList.add(legacy ? "legacy-mode" : "standard-mode");
+  rootEl.classList.add("office-mode");
   const bar = document.createElement("div");
-  bar.className = "legacy-bar";
-  bar.dataset.role = "legacy-bar";
+  bar.className = `office-bar ${mode}`;
+  bar.dataset.role = "office-bar";
+  bar.dataset.mode = mode;
   bar.innerHTML = `
-    <span class="legacy-tag">兼容模式</span>
-    <span class="legacy-summary">旧格式编辑 · 保存时自动写回原格式</span>
-    <span class="legacy-ext" data-i18n-skip></span>
-    <span class="legacy-engine"><span>转换引擎</span><b data-i18n-skip></b></span>
+    <span class="office-tag">${tagText}</span>
+    <span class="office-summary">${summaryText}</span>
+    <span class="office-ext" data-i18n-skip></span>
+    <span class="office-engine"><span>${engineLabel}</span><b data-i18n-skip></b></span>
     <span class="spacer"></span>
-    <button type="button" data-act="legacy-save-as" class="btn legacy-save-as" title="另存为新版 Office 格式">${ICONS.download}<span>另存为新版</span><b data-i18n-skip></b></button>
-    <span data-role="legacy-notice" class="legacy-notice" data-i18n-skip hidden></span>
+    <button type="button" data-act="office-save-as" class="btn office-save-as" title="${actionTitle}">${ICONS.download}<span>${actionText}</span><b data-i18n-skip></b></button>
+    <span data-role="office-notice" class="office-notice" data-i18n-skip hidden></span>
   `;
-  bar.querySelector(".legacy-ext").textContent = `.${originalExt}`;
-  bar.querySelector(".legacy-engine b").textContent = engine;
-  const saveBtn = bar.querySelector('[data-act="legacy-save-as"]');
-  saveBtn.querySelector("b").textContent = `.${modernExt}`;
-  const noticeEl = bar.querySelector('[data-role="legacy-notice"]');
+  bar.querySelector(".office-ext").textContent = `.${originalExt}`;
+  const engineNameEl = bar.querySelector(".office-engine b");
+  const saveBtn = bar.querySelector('[data-act="office-save-as"]');
+  saveBtn.querySelector("b").textContent = `.${targetExt}`;
+  const noticeEl = bar.querySelector('[data-role="office-notice"]');
   let noticeState = null;
-  function renderNotice() {
+
+  function renderMeta() {
+    engineNameEl.textContent = legacy
+      ? friendlyConverter(meta.converter)
+      : t("内置无损编辑器", "Built-in lossless editor");
     if (!noticeState) {
       noticeEl.hidden = true;
       noticeEl.textContent = "";
@@ -275,46 +319,46 @@ function decorateLegacyEditor(container, editor, meta) {
     noticeEl.hidden = false;
     noticeEl.classList.toggle("error", noticeState.kind === "error");
     if (noticeState.kind === "working") {
-      noticeEl.textContent = t("正在生成新版副本…", "Preparing modern copy…");
+      noticeEl.textContent = t("正在准备副本…", "Preparing copy…");
     } else if (noticeState.kind === "saved") {
       noticeEl.textContent = `${t("已另存为", "Saved as")} ${noticeState.filename}`;
     } else {
       noticeEl.textContent = `${t("另存失败：", "Save As failed: ")}${noticeState.message || ""}`;
     }
   }
-  const offLanguage = onLanguageChange(renderNotice);
+  const offLanguage = onLanguageChange(renderMeta);
   const saveAs = getHostSaveAs();
   if (!saveAs) {
     saveBtn.hidden = true;
   } else {
     let saving = false;
     saveBtn.addEventListener("click", async () => {
-      if (saving || !editor.exportOoxml) return;
+      if (saving) return;
       saving = true;
       saveBtn.disabled = true;
       noticeState = { kind: "working" };
-      renderNotice();
+      renderMeta();
       try {
-        const bytes = await editor.exportOoxml();
-        const filename = `${meta.sourceName || "document"}.${modernExt.toLowerCase()}`;
+        const bytes = toArrayBuffer(await meta.getBytes());
+        const filename = `${meta.sourceName || "document"}.${targetExt.toLowerCase()}`;
         const result = await saveAs({
           data: bytes,
           suggestedName: filename,
-          mimeType: modernOfficeMime(modernExt),
+          mimeType: officeMimeType(targetExt),
         });
         if (result?.status === "cancelled" || result?.status === "canceled") {
           noticeState = null;
-          renderNotice();
+          renderMeta();
         } else {
           noticeState = { kind: "saved", filename };
-          renderNotice();
+          renderMeta();
         }
       } catch (err) {
         noticeState = {
           kind: "error",
           message: err instanceof Error ? err.message : String(err),
         };
-        renderNotice();
+        renderMeta();
       } finally {
         saving = false;
         saveBtn.disabled = false;
@@ -322,13 +366,13 @@ function decorateLegacyEditor(container, editor, meta) {
     });
   }
   toolbarEl.insertAdjacentElement("afterend", bar);
+  renderMeta();
   return offLanguage;
 }
 
-function wrapLegacyEditor(inner, originalFileType, meta = {}) {
+function wrapLegacyEditor(inner, originalFileType) {
   const exportOoxml = async () => toArrayBuffer(await inner.exportBytes());
-  let disposeChrome = null;
-  const editor = {
+  return {
     kind: "legacy",
     getState: () => inner.getState?.() || {},
     setSaveState: (kind, label) => inner.setSaveState?.(kind, label),
@@ -340,24 +384,8 @@ function wrapLegacyEditor(inner, originalFileType, meta = {}) {
       const converted = await requestLegacyConversion("fromOoxml", originalFileType, ooxmlBytes);
       return converted.bytes;
     },
-    dispose: () => {
-      try {
-        disposeChrome?.();
-      } catch {
-        // listener cleanup is best-effort
-      }
-      inner.dispose?.();
-    },
+    dispose: () => inner.dispose?.(),
   };
-  if (meta.container) {
-    disposeChrome = decorateLegacyEditor(meta.container, editor, {
-      originalFileType,
-      convertedType: meta.convertedType,
-      converter: meta.converter,
-      sourceName: meta.sourceName,
-    });
-  }
-  return editor;
 }
 
 function detectFormat(fileType) {
@@ -564,6 +592,7 @@ async function handleDocument(doc) {
     };
 
     let nextEditor;
+    let legacyConverted = null;
     if (kind === "legacy") {
       let converted;
       try {
@@ -591,12 +620,8 @@ async function handleDocument(doc) {
         bytes: converted.bytes,
         fileType: doc.fileType,
       });
-      nextEditor = wrapLegacyEditor(inner, doc.fileType, {
-        container: tempHost,
-        convertedType: converted.fileType,
-        converter: converted.converter,
-        sourceName: sourceBaseName(doc),
-      });
+      legacyConverted = converted;
+      nextEditor = wrapLegacyEditor(inner, doc.fileType);
     } else {
       const loadMount = EDITOR_LOADERS[kind];
       if (!loadMount) {
@@ -605,6 +630,49 @@ async function handleDocument(doc) {
       const mountEditor = await loadMount();
       if (seq !== hostState.loadSeq) return;
       nextEditor = await mountEditor(tempHost, mountOpts);
+    }
+
+    if (kind === "legacy" || OFFICE_EDITOR_KINDS.has(kind)) {
+      const mounted = nextEditor;
+      const originalFileType = doc.fileType;
+      const disposeBar = decorateOfficeBar(tempHost, {
+        mode: kind === "legacy" ? "legacy" : "standard",
+        originalFileType,
+        targetType:
+          kind === "legacy" ? modernExtForLegacy(originalFileType) : cleanFileType(originalFileType),
+        converter: kind === "legacy" ? legacyConverted?.converter : "",
+        sourceName: sourceBaseName(doc),
+        getBytes:
+          kind === "legacy"
+            ? async () => {
+                await mounted.commitPendingEdits?.();
+                const ooxmlBytes = await mounted.exportOoxml();
+                const converted = await requestLegacyConversion(
+                  "toModern",
+                  originalFileType,
+                  ooxmlBytes,
+                );
+                return toArrayBuffer(converted.bytes);
+              }
+            : async () => {
+                await mounted.commitPendingEdits?.();
+                return toArrayBuffer(await mounted.exportBytes());
+              },
+      });
+      if (disposeBar) {
+        const baseDispose = mounted.dispose?.bind(mounted);
+        nextEditor = {
+          ...mounted,
+          dispose: () => {
+            try {
+              disposeBar();
+            } catch {
+              // listener cleanup is best-effort
+            }
+            baseDispose?.();
+          },
+        };
+      }
     }
 
     if (seq !== hostState.loadSeq) {

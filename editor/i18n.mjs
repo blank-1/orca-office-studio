@@ -114,6 +114,12 @@ const EN = {
   "转换引擎": "Conversion engine",
   "另存为新版 Office 格式": "Save as a modern Office format",
   "另存为新版": "Save as modern",
+  "标准模式": "Standard mode",
+  "OOXML 直接编辑 · 保存时原样写回": "Direct OOXML editing · saves write back unchanged",
+  "编辑引擎": "Editing engine",
+  "内置无损编辑器": "Built-in lossless editor",
+  "另存为 Office 副本": "Save a copy as an Office file",
+  "另存为副本": "Save a copy",
   "编辑模式": "Edit mode",
 
   // Markdown editor
