@@ -1,0 +1,47 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "sandboxed-ui",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ],
+  "id": "pptx-studio",
+  "name": "Office Studio",
+  "version": "0.3.0",
+  "description": "View and edit PowerPoint (.pptx), Word (.docx), and Excel (.xlsx) files offline inside Orca tabs with lossless OOXML saving. 支持中文/English 界面切换。",
+  "author": {
+    "name": "crimama",
+    "url": "https://github.com/crimama"
+  },
+  "repository": "https://gitee.com/blank-1/orca-office-studio",
+  "homepage": "https://gitee.com/blank-1/orca-office-studio",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "contributes": {
+    "customEditors": [
+      {
+        "id": "pptx-editor",
+        "title": "Office Editor",
+        "extensions": [
+          ".pptx",
+          ".pptm",
+          ".ppsx",
+          ".potx",
+          ".docx",
+          ".docm",
+          ".xlsx",
+          ".xlsm"
+        ],
+        "entry": "editor/index.html",
+        "priority": "default",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      }
+    ]
+  }
+}

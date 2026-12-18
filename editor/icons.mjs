@@ -1,0 +1,93 @@
+/**
+ * Shared WPS/Office-style inline SVG icons for Office Studio toolbars.
+ * 16x16 viewBox, stroke-based so they inherit `currentColor` and theme.
+ */
+
+const svg = (body) => `<svg viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+
+export const ICONS = {
+  undo: svg('<path d="M5.5 4 2.5 7l3 3M2.5 7h6.2a3.8 3.8 0 0 1 0 7.6H6.5"/>'),
+  redo: svg('<path d="M10.5 4 13.5 7l-3 3M13.5 7H7.3a3.8 3.8 0 0 0 0 7.6h2.2"/>'),
+
+  alignLeft: svg('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>'),
+  alignCenter: svg('<path d="M2.5 4h11M4.5 8h7M2.5 12h11"/>'),
+  alignRight: svg('<path d="M2.5 4h11M6.5 8h7M2.5 12h11"/>'),
+  alignJustify: svg('<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>'),
+
+  valignTop: svg('<path d="M2.5 3h11M8 13V5.5M5 8l3-3 3 3"/>'),
+  valignMiddle: svg(
+    '<path d="M2.5 8h11M8 3v3M8 13v-3M5.5 5.5 8 3l2.5 2.5M5.5 10.5 8 13l2.5-2.5"/>',
+  ),
+  valignBottom: svg('<path d="M2.5 13h11M8 3v7.5M5 8l3 3 3-3"/>'),
+
+  fill: svg(
+    '<path d="M2.6 8.4 7.4 3.6l4.9 4.9-4.6 4.6a1 1 0 0 1-1.4 0L2.6 9.8a1 1 0 0 1 0-1.4ZM5 3.6 6.3 5M12.6 10.2c.7.9 1.1 1.6 1.1 2.2a1.2 1.2 0 0 1-2.4 0c0-.6.5-1.3 1.3-2.2Z"/>',
+  ),
+  line: svg('<path d="M2.5 12.5 11.8 3.2l1.5 1.5-9.3 9.3H2.5v-1.5ZM10.6 4.4l1 1"/>'),
+  noLine: svg('<path d="M3 3l10 10M2.5 12.5 11.8 3.2l1.5 1.5-9.3 9.3H2.5v-1.5Z"/>'),
+  noFill: svg('<path d="M3 3l10 10M6.2 4.8 7.4 3.6l4.9 4.9-1.2 1.2M2.6 8.4l2 2"/>'),
+
+  colWidth: svg(
+    '<path d="M3 3v10M13 3v10M5 8h6M6.8 6.2 5 8l1.8 1.8M9.2 6.2 11 8 9.2 9.8"/>',
+  ),
+  rowHeight: svg(
+    '<path d="M3 3h10M3 13h10M8 5v6M6.2 6.8 8 5l1.8 1.8M6.2 9.2 8 11l1.8-1.8"/>',
+  ),
+  insertRow: svg('<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M12.5 12v3M11 13.5h3"/>'),
+  deleteRow: svg('<path d="M2.5 3.5h11M2.5 6.5h11M2.5 9.5h11M11 13.5h3"/>'),
+  insertCol: svg('<path d="M3.5 2.5v11M6.5 2.5v11M9.5 2.5v11M12 13.5h3M13.5 12v3"/>'),
+  deleteCol: svg('<path d="M3.5 2.5v11M6.5 2.5v11M9.5 2.5v11M11 13.5h3"/>'),
+
+  clear: svg(
+    '<path d="M6.2 12.5h7M3.2 9.8l5-5a1.2 1.2 0 0 1 1.7 0l1.8 1.8a1.2 1.2 0 0 1 0 1.7l-4.2 4.2H4.8l-1.6-1.6a1 1 0 0 1 0-1.1ZM6 7l3 3"/>',
+  ),
+
+  bulletList: svg(
+    '<circle cx="3" cy="4" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="0.9" fill="currentColor" stroke="none"/><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/>',
+  ),
+  outline: svg('<path d="M3 4h1.5M6.5 4h6.5M3 8h1.5M6.5 8h6.5M3 12h1.5M6.5 12h6.5"/>'),
+
+  distH: svg(
+    '<rect x="2.5" y="4" width="3" height="8" rx="0.6"/><rect x="10.5" y="4" width="3" height="8" rx="0.6"/><path d="M6.2 8h3.6"/>',
+  ),
+  distV: svg(
+    '<rect x="4" y="2.5" width="8" height="3" rx="0.6"/><rect x="4" y="10.5" width="8" height="3" rx="0.6"/><path d="M8 6.2v3.6"/>',
+  ),
+
+  centerH: svg('<path d="M8 2v12"/><rect x="4" y="4.5" width="8" height="7" rx="1"/>'),
+  centerV: svg('<path d="M2 8h12"/><rect x="4.5" y="4" width="7" height="8" rx="1"/>'),
+
+  zForward: svg(
+    '<rect x="2.5" y="7" width="6.5" height="6.5" rx="1"/><path d="M9.5 5.5V2.5M7.5 4.5l2-2 2 2"/>',
+  ),
+  zBackward: svg(
+    '<rect x="7" y="2.5" width="6.5" height="6.5" rx="1"/><path d="M5.5 10.5v3M3.5 11.5l2 2 2-2"/>',
+  ),
+  zFront: svg(
+    '<rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M8 1.5v2M6.5 3l1.5-1.5L9.5 3"/>',
+  ),
+  zBack: svg(
+    '<rect x="4.5" y="4.5" width="7" height="7" rx="1"/><path d="M8 14.5v-2M6.5 13l1.5 1.5L9.5 13"/>',
+  ),
+
+  duplicate: svg(
+    '<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M3.5 10.5V4A1.5 1.5 0 0 1 5 2.5h6.5"/>',
+  ),
+  trash: svg(
+    '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8h5.6l.7-8M6.8 6.8v3.5M9.2 6.8v3.5"/>',
+  ),
+  hide: svg(
+    '<path d="M2.5 8s2.2-4 5.5-4 5.5 4 5.5 4-2.2 4-5.5 4S2.5 8 2.5 8ZM2.5 2.5l11 11"/><circle cx="8" cy="8" r="1.8"/>',
+  ),
+
+  find: svg('<circle cx="7" cy="7" r="4"/><path d="m10.2 10.2 3.3 3.3"/>'),
+  save: svg(
+    '<path d="M3 2.5h8.2L13.5 4.8V13a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5ZM5.2 2.8v3.4h5.2V2.8M5 13.5V9.2h6v4.3"/>',
+  ),
+  fit: svg(
+    '<path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10"/>',
+  ),
+  reset: svg('<path d="M3.5 8a4.5 4.5 0 1 0 1.3-3.2M3 3v2.6h2.6"/>'),
+  plus: svg('<path d="M8 3v10M3 8h10"/>'),
+  minus: svg('<path d="M3 8h10"/>'),
+};
