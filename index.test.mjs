@@ -6,7 +6,8 @@ import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
 import { XlsxWorkbook } from "./editor/ooxml/xlsx-model.mjs";
 import { resolveColorElement } from "./editor/ooxml/colors.mjs";
 import { resolveCssFont } from "./editor/render.mjs";
-import { computeAutoSumFormula } from "./editor/xlsx-ui.mjs";
+import { computeAutoSumFormula, encodeClipboardTable, parseClipboardTable } from "./editor/xlsx-ui.mjs";
+import { replaceLiteral } from "./editor/replace-utils.mjs";
 import { renderMarkdown } from "./editor/markdown-ui.mjs";
 import { parseXmind } from "./editor/xmind-ui.mjs";
 import { parseExcalidraw } from "./editor/excalidraw-ui.mjs";
@@ -985,4 +986,100 @@ test("XLSX setCellStyle creates styles.xml when missing, clamps font size, and r
   assert.equal(resetCell.style.fill, null);
   assert.equal(resetCell.style.font.bold, true);
   assert.equal(resetCell.display, "X");
+});
+
+test("literal replace is case-insensitive, first/all aware and treats replacement text literally", () => {
+  assert.deepEqual(replaceLiteral("Alpha alpha ALPHA", "alpha", "$&"), {
+    text: "$& $& $&",
+    count: 3,
+  });
+  assert.deepEqual(replaceLiteral("foo Foo foo", "foo", "bar", { all: false }), {
+    text: "bar Foo foo",
+    count: 1,
+  });
+  assert.deepEqual(replaceLiteral("abc", "", "x"), { text: "abc", count: 0 });
+  assert.deepEqual(replaceLiteral("иван Иван", "ИВАН", "Даня"), {
+    text: "Даня Даня",
+    count: 2,
+  });
+});
+
+test("clipboard TSV codec preserves tabs, quotes, newlines and external CRLF paste", () => {
+  const matrix = [
+    ["A", "B\tC", 'D"E'],
+    ["line1\nline2", "", "last"],
+  ];
+  const text = encodeClipboardTable(matrix);
+  assert.ok(text.includes('"B\tC"'));
+  assert.ok(text.includes('"D""E"'));
+  assert.deepEqual(parseClipboardTable(text), matrix);
+  assert.deepEqual(parseClipboardTable("1\t2\r\n3\t4\r\n"), [
+    ["1", "2"],
+    ["3", "4"],
+  ]);
+  assert.deepEqual(parseClipboardTable("single"), [["single"]]);
+});
+
+test("Office models replace text in paragraphs, tables, shapes, notes and cells", async () => {
+  // DOCX: cross-run paragraph + table cell, first-only then all.
+  const docZip = new ZipArchive();
+  docZip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+  <w:p><w:r><w:t>Alpha </w:t></w:r><w:r><w:t>alpha</w:t></w:r></w:p>
+  <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Table alpha text</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+  <w:sectPr/>
+</w:body></w:document>`);
+  const doc = await DocxDocument.load(await docZip.generateAsync({ type: "uint8array" }), xmlCodec);
+  assert.equal(doc.search("alpha").length, 2);
+  const docHits = doc.search("alpha");
+  assert.equal(doc.replaceMatch(docHits.find((m) => m.kind === "paragraph"), "alpha", "B", false), 1);
+  assert.equal(doc.getBlocks()[0].plainText, "B alpha");
+  const tableHit = doc.search("alpha").find((m) => m.kind === "table");
+  assert.equal(doc.replaceMatch(tableHit, "alpha", "B", true), 1);
+  assert.equal(doc.getBlocks()[1].rows[0].cells[0].plainText, "Table B text");
+  assert.equal(doc.replaceAll("alpha", "Z"), 1);
+  assert.equal(doc.getBlocks()[0].plainText, "B Z");
+  const docReloaded = await DocxDocument.load(await doc.exportBytes(), xmlCodec);
+  assert.equal(docReloaded.getBlocks()[0].plainText, "B Z");
+
+  // PPTX: shape, table cell and speaker notes.
+  const deck = await PptxDeck.load(await makeSamplePptxBytes(), xmlCodec);
+  const shapeHit = deck.search("초기").find((m) => m.kind === "shape");
+  assert.equal(deck.replaceMatch(shapeHit, "초기", "새", false), 1);
+  assert.equal(txBodyPlainText(deck.getSlideData(0).elements[0].txBody), "새 제목");
+  const tableHitPptx = deck.search("항목").find((m) => m.kind === "table");
+  assert.equal(deck.replaceMatch(tableHitPptx, "항목", "항목2", true), 1);
+  assert.equal(txBodyPlainText(deck.getSlideData(0).elements[1].table.rows[0].cells[0].txBody), "항목2");
+  deck.updateNotesText(0, "Note alpha ALPHA");
+  const notesHit = deck.search("alpha").find((m) => m.kind === "notes");
+  assert.equal(deck.replaceMatch(notesHit, "alpha", "beta", false), 1);
+  assert.equal(deck.getSlideData(0).notesText, "Note beta ALPHA");
+  assert.equal(deck.replaceAll("ALPHA", "gamma"), 1);
+  assert.equal(deck.getSlideData(0).notesText, "Note beta gamma");
+
+  // XLSX: case-insensitive cell replace, first-only and all.
+  const sheetZip = new ZipArchive();
+  sheetZip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  sheetZip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  sheetZip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+  <row r="1">
+    <c r="A1" t="inlineStr"><is><t>Alpha alpha</t></is></c>
+    <c r="B1" t="inlineStr"><is><t>Alpha</t></is></c>
+  </row>
+</sheetData></worksheet>`);
+  const wb = await XlsxWorkbook.load(await sheetZip.generateAsync({ type: "uint8array" }), xmlCodec);
+  assert.equal(wb.search("alpha").length, 2);
+  const cellHit = wb.search("alpha").find((m) => m.ref === "A1");
+  assert.equal(wb.replaceMatch(cellHit, "alpha", "X", false), 1);
+  assert.equal(wb.getSheetData(0).cells.get("0,0").raw, "X alpha");
+  assert.equal(wb.replaceAll("alpha", "Y"), 2);
+  assert.equal(wb.getSheetData(0).cells.get("0,0").raw, "X Y");
+  assert.equal(wb.getSheetData(0).cells.get("0,1").raw, "Y");
 });

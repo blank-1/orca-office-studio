@@ -104,7 +104,11 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
 
       <div data-role="search-bar" class="search-bar" hidden>
         <input data-role="search-input" class="search-input" type="text" placeholder="搜索文档文本及表格…" />
+        <input data-role="replace-input" class="search-input" type="text" placeholder="替换为…" title="替换为"${readOnly ? " disabled" : ""} />
+        <button data-act="replace" class="btn" title="替换当前"${readOnly ? " disabled" : ""}>替换</button>
+        <button data-act="replace-all" class="btn" title="全部替换"${readOnly ? " disabled" : ""}>全部替换</button>
         <span data-role="search-count" class="meta-text">0 条</span>
+        <span data-role="replace-status" class="meta-text" data-i18n-skip hidden></span>
         <button data-act="search-prev" class="btn btn-icon">‹</button>
         <button data-act="search-next" class="btn btn-icon">›</button>
         <span class="spacer"></span>
@@ -150,7 +154,9 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const tblRowHEl = qRole("tbl-row-h");
   const searchBarEl = qRole("search-bar");
   const searchInputEl = qRole("search-input");
+  const replaceInputEl = qRole("replace-input");
   const searchCountEl = qRole("search-count");
+  const replaceStatusEl = qRole("replace-status");
   const outlineRailEl = qRole("outline-rail");
   const outlineListEl = qRole("outline-list");
   const pageEl = qRole("doc-page");
@@ -528,6 +534,17 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   qAct("zoom-out").addEventListener("click", () => { st.zoom = Math.max(0.6, st.zoom - 0.15); render(); qAct("zoom-reset").textContent = `${Math.round(st.zoom * 100)}%`; });
   qAct("zoom-reset").addEventListener("click", () => { st.zoom = 1; render(); qAct("zoom-reset").textContent = "100%"; });
 
+  function formatReplaceStatus(count) {
+    return t(
+      `已替换 ${count} 处`,
+      `Replaced ${count === 1 ? "1 match" : `${count} matches`}`,
+    );
+  }
+  function setReplaceStatus(text) {
+    if (!replaceStatusEl) return;
+    replaceStatusEl.hidden = !text;
+    replaceStatusEl.textContent = text || "";
+  }
   function jumpSearch(idx) {
     const m = st.searchMatches[idx];
     if (!m) return;
@@ -537,19 +554,71 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     render();
     pageEl.querySelector(`[data-block-index="${m.blockIndex}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   }
+  function refreshSearch({ keepIndex = false } = {}) {
+    st.searchMatches = docModel.search(searchInputEl.value);
+    if (!st.searchMatches.length) {
+      st.searchIndex = -1;
+      searchCountEl.textContent = t("0 条", "0 matches");
+      render();
+      return;
+    }
+    st.searchIndex =
+      keepIndex && st.searchIndex >= 0
+        ? Math.min(st.searchIndex, st.searchMatches.length - 1)
+        : 0;
+    jumpSearch(st.searchIndex);
+  }
+  function replaceSearch(all = false) {
+    if (readOnly) return;
+    const query = searchInputEl.value;
+    const replacement = replaceInputEl.value;
+    if (!query || query === replacement) return;
+    let count = 0;
+    if (all) {
+      count = mutate(() => docModel.replaceAll(query, replacement));
+      refreshSearch({ keepIndex: false });
+    } else {
+      const match = st.searchMatches[st.searchIndex];
+      if (!match) return;
+      if (match.kind === "paragraph") closeActiveEditor(true);
+      count = mutate(() => docModel.replaceMatch(match, query, replacement, false));
+      refreshSearch({ keepIndex: true });
+    }
+    if (count > 0) setReplaceStatus(formatReplaceStatus(count));
+  }
   qAct("find").addEventListener("click", () => {
     searchBarEl.hidden = !searchBarEl.hidden;
-    if (!searchBarEl.hidden) { searchInputEl.focus(); searchInputEl.select(); }
-    else { st.searchMatches = []; st.searchIndex = -1; render(); }
+    if (!searchBarEl.hidden) {
+      searchInputEl.focus();
+      searchInputEl.select();
+    } else {
+      st.searchMatches = [];
+      st.searchIndex = -1;
+      setReplaceStatus("");
+      render();
+    }
   });
-  qAct("search-close").addEventListener("click", () => { searchBarEl.hidden = true; st.searchMatches = []; st.searchIndex = -1; render(); });
+  qAct("search-close").addEventListener("click", () => {
+    searchBarEl.hidden = true;
+    st.searchMatches = [];
+    st.searchIndex = -1;
+    setReplaceStatus("");
+    render();
+  });
   searchInputEl.addEventListener("input", () => {
-    st.searchMatches = docModel.search(searchInputEl.value);
-    st.searchIndex = st.searchMatches.length ? 0 : -1;
-    searchCountEl.textContent = st.searchMatches.length ? `1 / ${st.searchMatches.length}` : t("0 条", "0 matches");
-    if (st.searchIndex >= 0) jumpSearch(0);
-    else render();
+    setReplaceStatus("");
+    refreshSearch();
   });
+  replaceInputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      replaceSearch(false);
+    } else if (e.key === "Escape") {
+      qAct("search-close").click();
+    }
+  });
+  qAct("replace").addEventListener("click", () => replaceSearch(false));
+  qAct("replace-all").addEventListener("click", () => replaceSearch(true));
   qAct("search-next").addEventListener("click", () => { if (st.searchMatches.length) jumpSearch((st.searchIndex + 1) % st.searchMatches.length); });
   qAct("search-prev").addEventListener("click", () => { if (st.searchMatches.length) jumpSearch((st.searchIndex - 1 + st.searchMatches.length) % st.searchMatches.length); });
 

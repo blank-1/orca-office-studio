@@ -6,6 +6,7 @@
 
 import { ZipArchive } from "../zip.mjs";
 import { t as translate } from "../i18n.mjs";
+import { replaceLiteral } from "../replace-utils.mjs";
 import { cssToOoxmlHex } from "./colors.mjs";
 import {
   NS_R,
@@ -441,6 +442,82 @@ export class DocxDocument {
     applyTextToWordParagraph(doc, node, newText);
     this.dirtyParts.add("word/document.xml");
     return true;
+  }
+
+  _replaceInParagraphNode(pEl, query, replacement, all = true) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    if (!doc || !pEl || localName(pEl) !== "p") return 0;
+    const textNodes = [];
+    const collect = (container) => {
+      for (const ch of children(container)) {
+        const tag = localName(ch);
+        if (tag === "r") {
+          for (const sub of children(ch)) {
+            if (localName(sub) === "t") textNodes.push(sub);
+          }
+        } else if (tag === "hyperlink" || tag === "ins" || tag === "sdt") {
+          const inner = tag === "sdt" ? child(ch, "sdtContent") : ch;
+          if (inner) collect(inner);
+        }
+      }
+    };
+    collect(pEl);
+    if (!textNodes.length) return 0;
+    const plain = textNodes.map((node) => node.textContent || "").join("");
+    const result = replaceLiteral(plain, query, replacement, { all });
+    if (result.count <= 0) return 0;
+    textNodes[0].textContent = result.text;
+    if (/^\s|\s$/.test(result.text)) textNodes[0].setAttribute("xml:space", "preserve");
+    for (let index = 1; index < textNodes.length; index++) textNodes[index].textContent = "";
+    this.dirtyParts.add("word/document.xml");
+    return result.count;
+  }
+
+  replaceParagraphText(blockIndex, query, replacement, all = true) {
+    const node = this._getBlockNodes()[blockIndex];
+    if (!node || localName(node) !== "p") return 0;
+    return this._replaceInParagraphNode(node, query, replacement, all);
+  }
+
+  replaceTableCellText(blockIndex, rowIndex, colIndex, query, replacement, all = true) {
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!tbl || localName(tbl) !== "tbl") return 0;
+    const tr = children(tbl, "tr")[rowIndex];
+    const tc = tr ? children(tr, "tc")[colIndex] : null;
+    if (!tc) return 0;
+    let total = 0;
+    for (const p of children(tc, "p")) {
+      if (!all && total > 0) break;
+      total += this._replaceInParagraphNode(p, query, replacement, all);
+    }
+    return total;
+  }
+
+  replaceMatch(match, query, replacement, all = true) {
+    if (!match || !String(query || "").trim()) return 0;
+    if (match.kind === "paragraph") {
+      return this.replaceParagraphText(match.blockIndex, query, replacement, all);
+    }
+    if (match.kind === "table") {
+      return this.replaceTableCellText(
+        match.blockIndex,
+        match.rowIndex,
+        match.colIndex,
+        query,
+        replacement,
+        all,
+      );
+    }
+    return 0;
+  }
+
+  replaceAll(query, replacement) {
+    if (!String(query || "").trim()) return 0;
+    let total = 0;
+    for (const match of this.search(query)) {
+      total += this.replaceMatch(match, query, replacement, true);
+    }
+    return total;
   }
 
   updateParagraphStyle(blockIndex, patch) {

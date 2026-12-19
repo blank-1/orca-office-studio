@@ -31,6 +31,62 @@ export function computeAutoSumFormula(data, row, col) {
   return `=SUM(${formatCellRef(row, firstCol)}:${formatCellRef(row, colEnd)})`;
 }
 
+export function encodeClipboardTable(matrix) {
+  const rows = Array.isArray(matrix) ? matrix : [];
+  return rows
+    .map((row) =>
+      (Array.isArray(row) ? row : [row])
+        .map((value) => {
+          const text = String(value ?? "");
+          return /[\t\r\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+        })
+        .join("\t"),
+    )
+    .join("\n");
+}
+
+export function parseClipboardTable(text) {
+  const input = String(text ?? "").replace(/\r\n?/g, "\n");
+  if (!input) return [];
+  const rows = [];
+  let row = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (input[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"' && cell === "") {
+      quoted = true;
+    } else if (ch === "\t") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n") {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  rows.push(row);
+  if (rows.length > 1 && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "") {
+    rows.pop();
+  }
+  return rows;
+}
+
 export async function mountXlsxEditor(container, { bytes, fileType, readOnly, initialSheetIndex = 0, onDirty, onSaveRequest }) {
   const wb = await XlsxWorkbook.load(bytes);
 
@@ -44,6 +100,12 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         <div class="toolbar-group">
           <button data-act="undo" class="btn btn-icon icon-btn" title="撤销 (Ctrl+Z)" disabled>${ICONS.undo}</button>
           <button data-act="redo" class="btn btn-icon icon-btn" title="重做 (Ctrl+Shift+Z)" disabled>${ICONS.redo}</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-act="copy" class="btn btn-icon icon-btn" title="复制 (Ctrl+C)">${ICONS.copy}</button>
+          <button data-act="cut" class="btn btn-icon icon-btn" title="剪切 (Ctrl+X)"${readOnly ? " disabled" : ""}>${ICONS.cut}</button>
+          <button data-act="paste" class="btn btn-icon icon-btn" title="粘贴 (Ctrl+V)"${readOnly ? " disabled" : ""}>${ICONS.paste}</button>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
@@ -81,11 +143,16 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         <span data-role="cell-ref" class="cell-ref-box">A1</span>
         <span class="fx-label">fx</span>
         <input data-role="formula-input" class="formula-input" type="text" placeholder="输入值或公式(=SUM(A1:A5))，按 Enter…" />
+        <span data-role="clipboard-status" class="meta-text clipboard-status" data-i18n-skip hidden></span>
       </div>
 
       <div data-role="search-bar" class="search-bar" hidden>
         <input data-role="search-input" class="search-input" type="text" placeholder="搜索所有工作表单元格…" />
+        <input data-role="replace-input" class="search-input" type="text" placeholder="替换为…" title="替换为"${readOnly ? " disabled" : ""} />
+        <button data-act="replace" class="btn" title="替换当前"${readOnly ? " disabled" : ""}>替换</button>
+        <button data-act="replace-all" class="btn" title="全部替换"${readOnly ? " disabled" : ""}>全部替换</button>
         <span data-role="search-count" class="meta-text">0 条</span>
+        <span data-role="replace-status" class="meta-text" data-i18n-skip hidden></span>
         <button data-act="search-prev" class="btn btn-icon">‹</button>
         <button data-act="search-next" class="btn btn-icon">›</button>
         <span class="spacer"></span>
@@ -119,7 +186,10 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   const sheetTabsEl = qRole("sheet-tabs");
   const searchBarEl = qRole("search-bar");
   const searchInputEl = qRole("search-input");
+  const replaceInputEl = qRole("replace-input");
   const searchCountEl = qRole("search-count");
+  const replaceStatusEl = qRole("replace-status");
+  const clipboardStatusEl = qRole("clipboard-status");
   const fontSizeInputEl = qRole("font-size");
   const fontColorInputEl = qRole("font-color");
   const fillColorInputEl = qRole("fill-color");
@@ -128,11 +198,16 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     sheetIndex: Math.max(0, Math.min(initialSheetIndex, Math.max(0, wb.sheetCount - 1))),
     selRow: 0,
     selCol: 0,
+    extRow: 0,
+    extCol: 0,
     undoStack: [],
     redoStack: [],
     searchMatches: [],
     searchIndex: -1,
     activeCellInput: null,
+    clipboard: null,
+    dragSelection: null,
+    clipboardTimer: null,
   };
 
   function setSaveState(kind, label) {
@@ -267,23 +342,236 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       style?.fill && /^#[0-9a-fA-F]{6}$/.test(style.fill) ? style.fill : "#ffffff";
   }
 
-  function selectCell(r, c) {
-    const data = wb.getSheetData(st.sheetIndex);
+  function selectionBounds(data = wb.getSheetData(st.sheetIndex)) {
+    if (!data) return { r0: 0, c0: 0, r1: 0, c1: 0 };
+    const maxRow = Math.max(0, data.rowCount - 1);
+    const maxCol = Math.max(0, data.colCount - 1);
+    st.selRow = Math.max(0, Math.min(st.selRow, maxRow));
+    st.selCol = Math.max(0, Math.min(st.selCol, maxCol));
+    st.extRow = Math.max(0, Math.min(st.extRow, maxRow));
+    st.extCol = Math.max(0, Math.min(st.extCol, maxCol));
+    return {
+      r0: Math.min(st.selRow, st.extRow),
+      c0: Math.min(st.selCol, st.extCol),
+      r1: Math.max(st.selRow, st.extRow),
+      c1: Math.max(st.selCol, st.extCol),
+    };
+  }
+
+  function updateSelectionUi(data = wb.getSheetData(st.sheetIndex), { scroll = false } = {}) {
     if (!data) return;
-    st.selRow = Math.max(0, Math.min(r, data.rowCount - 1));
-    st.selCol = Math.max(0, Math.min(c, data.colCount - 1));
+    const bounds = selectionBounds(data);
+    const multi = bounds.r0 !== bounds.r1 || bounds.c0 !== bounds.c1;
+    for (const td of gridWrapEl.querySelectorAll("td.xlsx-cell")) {
+      const r = Number(td.dataset.r);
+      const c = Number(td.dataset.c);
+      const inRange = r >= bounds.r0 && r <= bounds.r1 && c >= bounds.c0 && c <= bounds.c1;
+      td.classList.toggle("range-selected", inRange);
+      td.classList.toggle("selected", r === st.selRow && c === st.selCol);
+    }
+    for (const th of gridWrapEl.querySelectorAll("th.xlsx-col-hdr[data-col]")) {
+      const col = Number(th.dataset.col);
+      th.classList.toggle("selected", col >= bounds.c0 && col <= bounds.c1);
+    }
+    for (const th of gridWrapEl.querySelectorAll("th.xlsx-row-hdr[data-row]")) {
+      const row = Number(th.dataset.row);
+      th.classList.toggle("selected", row >= bounds.r0 && row <= bounds.r1);
+    }
     const cell = data.cells.get(`${st.selRow},${st.selCol}`);
-    const ref = formatCellRef(st.selRow, st.selCol);
+    const ref = multi
+      ? `${formatCellRef(bounds.r0, bounds.c0)}:${formatCellRef(bounds.r1, bounds.c1)}`
+      : formatCellRef(st.selRow, st.selCol);
     cellRefEl.textContent = ref;
     statusRefEl.textContent = ref;
-    formulaInputEl.value = cell?.raw || "";
-    syncFormatControls(cell?.style || null);
-    for (const td of gridWrapEl.querySelectorAll("td.selected")) td.classList.remove("selected");
-    const target = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
-    if (target) {
-      target.classList.add("selected");
-      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (document.activeElement !== formulaInputEl) {
+      formulaInputEl.value = cell?.raw || "";
     }
+    syncFormatControls(cell?.style || null);
+    if (scroll) {
+      const target = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
+      target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }
+
+  function setSelection(anchorRow, anchorCol, focusRow, focusCol, { scroll = false } = {}) {
+    st.selRow = anchorRow;
+    st.selCol = anchorCol;
+    st.extRow = focusRow;
+    st.extCol = focusCol;
+    updateSelectionUi(wb.getSheetData(st.sheetIndex), { scroll });
+  }
+
+  function selectCell(r, c, extend = false) {
+    if (extend) {
+      setSelection(st.selRow, st.selCol, r, c, { scroll: true });
+    } else {
+      setSelection(r, c, r, c, { scroll: true });
+    }
+  }
+
+  function selectRowHeader(row, extend = false) {
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const anchorRow = extend ? st.selRow : row;
+    setSelection(anchorRow, 0, row, data.colCount - 1, { scroll: true });
+  }
+
+  function selectColumnHeader(col, extend = false) {
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const anchorCol = extend ? st.selCol : col;
+    setSelection(0, anchorCol, data.rowCount - 1, col, { scroll: true });
+  }
+
+  function selectAllCells() {
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    setSelection(0, 0, data.rowCount - 1, data.colCount - 1, { scroll: true });
+  }
+
+  function showClipboardStatus(zh, en) {
+    if (!clipboardStatusEl) return;
+    clipboardStatusEl.hidden = false;
+    clipboardStatusEl.textContent = t(zh, en);
+    if (st.clipboardTimer) clearTimeout(st.clipboardTimer);
+    st.clipboardTimer = setTimeout(() => {
+      st.clipboardTimer = null;
+      clipboardStatusEl.hidden = true;
+    }, 1800);
+  }
+
+  function formatReplaceStatus(count) {
+    return t(
+      `已替换 ${count} 处`,
+      `Replaced ${count === 1 ? "1 match" : `${count} matches`}`,
+    );
+  }
+
+  function setReplaceStatus(text) {
+    if (!replaceStatusEl) return;
+    replaceStatusEl.hidden = !text;
+    replaceStatusEl.textContent = text || "";
+  }
+
+  function cloneStyle(style) {
+    if (!style) return null;
+    try {
+      return JSON.parse(JSON.stringify(style));
+    } catch {
+      return null;
+    }
+  }
+
+  function copySelection(cut = false) {
+    commitInlineCell(true);
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const bounds = selectionBounds(data);
+    const rows = [];
+    for (let r = bounds.r0; r <= bounds.r1; r++) {
+      const row = [];
+      for (let c = bounds.c0; c <= bounds.c1; c++) {
+        const cell = data.cells.get(`${r},${c}`);
+        row.push({ raw: cell?.raw || "", style: cloneStyle(cell?.style || null) });
+      }
+      rows.push(row);
+    }
+    const text = encodeClipboardTable(rows.map((row) => row.map((cell) => cell.raw)));
+    st.clipboard = { text, rows };
+    try {
+      const pending = navigator.clipboard?.writeText?.(text);
+      if (pending?.catch) pending.catch(() => {});
+    } catch {
+      // Internal clipboard remains available if Clipboard API is unavailable.
+    }
+    const count = (bounds.r1 - bounds.r0 + 1) * (bounds.c1 - bounds.c0 + 1);
+    if (cut && !readOnly) {
+      mutate(() => {
+        let changed = false;
+        for (let r = bounds.r0; r <= bounds.r1; r++) {
+          for (let c = bounds.c0; c <= bounds.c1; c++) {
+            if (wb.setCellValue(st.sheetIndex, r, c, "")) changed = true;
+          }
+        }
+        return changed;
+      });
+      showClipboardStatus(
+        `已剪切 ${count} 个单元格`,
+        `Cut ${count === 1 ? "1 cell" : `${count} cells`}`,
+      );
+    } else {
+      showClipboardStatus(
+        `已复制 ${count} 个单元格`,
+        `Copied ${count === 1 ? "1 cell" : `${count} cells`}`,
+      );
+    }
+  }
+
+  function applyClipboardStyle(sheetIndex, row, col, style) {
+    if (!style) return;
+    const font = style.font || {};
+    const patch = {};
+    if (typeof font.bold === "boolean") patch.bold = font.bold;
+    if (typeof font.italic === "boolean") patch.italic = font.italic;
+    if (typeof font.underline === "boolean") patch.underline = font.underline;
+    if (Number.isFinite(font.sizePt)) patch.fontSizePt = font.sizePt;
+    if (font.color) patch.fontColor = font.color;
+    if (style.fill !== undefined) patch.fillColor = style.fill || "";
+    if (Object.keys(patch).length) wb.setCellStyle(sheetIndex, row, col, patch);
+    const alignment = {};
+    if (style.align) alignment.horizontal = style.align;
+    if (style.valign) alignment.vertical = style.valign;
+    if (Object.keys(alignment).length) wb.setCellAlignment(sheetIndex, row, col, alignment);
+  }
+
+  async function pasteClipboardText(providedText = null) {
+    if (readOnly) return;
+    commitInlineCell(true);
+    let text = providedText;
+    if (text === null) {
+      try {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+          text = await navigator.clipboard.readText();
+        }
+      } catch {
+        // Fall back to the in-editor clipboard.
+      }
+    }
+    if (!text) text = st.clipboard?.text || "";
+    if (!text) return;
+    const internal = st.clipboard && text === st.clipboard.text ? st.clipboard.rows : null;
+    const matrix = internal
+      ? internal
+      : parseClipboardTable(text).map((row) => row.map((raw) => ({ raw, style: null })));
+    if (!matrix.length) return;
+    const startRow = st.selRow;
+    const startCol = st.selCol;
+    mutate(() => {
+      for (let r = 0; r < matrix.length; r++) {
+        const row = matrix[r] || [];
+        for (let c = 0; c < row.length; c++) {
+          const entry = row[c];
+          const raw = typeof entry === "string" ? entry : entry?.raw || "";
+          wb.setCellValue(st.sheetIndex, startRow + r, startCol + c, raw);
+          if (typeof entry === "object" && entry?.style) {
+            applyClipboardStyle(st.sheetIndex, startRow + r, startCol + c, entry.style);
+          }
+        }
+      }
+      return true;
+    });
+    const maxCols = Math.max(1, ...matrix.map((row) => (row ? row.length : 0)));
+    st.selRow = startRow;
+    st.selCol = startCol;
+    st.extRow = startRow + matrix.length - 1;
+    st.extCol = startCol + maxCols - 1;
+    const data = wb.getSheetData(st.sheetIndex);
+    updateSelectionUi(data, { scroll: true });
+    const count = matrix.reduce((sum, row) => sum + (row ? row.length : 0), 0);
+    showClipboardStatus(
+      `已粘贴 ${count} 个单元格`,
+      `Pasted ${count === 1 ? "1 cell" : `${count} cells`}`,
+    );
   }
 
   function render() {
@@ -292,6 +580,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     qAct("undo").disabled = readOnly || st.undoStack.length === 0;
     qAct("redo").disabled = readOnly || st.redoStack.length === 0;
     qAct("save").disabled = readOnly;
+    qAct("cut").disabled = readOnly;
+    qAct("paste").disabled = readOnly;
     qAct("row-add").disabled = readOnly;
     qAct("row-del").disabled = readOnly;
     qAct("col-add").disabled = readOnly;
@@ -316,6 +606,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         st.sheetIndex = idx;
         st.selRow = 0;
         st.selCol = 0;
+        st.extRow = 0;
+        st.extCol = 0;
         render();
       });
       btn.addEventListener("dblclick", () => renameSheetAt(idx));
@@ -363,6 +655,12 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       th.style.width = `${wPx}px`;
       th.style.minWidth = `${wPx}px`;
       th.textContent = colIndexToLetters(c);
+      th.dataset.col = String(c);
+      th.title = `${colIndexToLetters(c)} ${t("列", "column")}`;
+      th.addEventListener("click", (e) => {
+        if (st.activeCellInput) commitInlineCell(true);
+        selectColumnHeader(c, e.shiftKey);
+      });
       if (!readOnly) {
         const resizer = document.createElement("div");
         resizer.className = "xlsx-col-resizer";
@@ -387,6 +685,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           window.addEventListener("pointermove", onMove);
           window.addEventListener("pointerup", onUp);
         });
+        resizer.addEventListener("click", (e) => e.stopPropagation());
         th.appendChild(resizer);
       }
       htr.appendChild(th);
@@ -403,6 +702,12 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       const rth = document.createElement("th");
       rth.className = "xlsx-row-hdr";
       rth.textContent = String(r + 1);
+      rth.dataset.row = String(r);
+      rth.title = `${r + 1} ${t("行", "row")}`;
+      rth.addEventListener("click", (e) => {
+        if (st.activeCellInput) commitInlineCell(true);
+        selectRowHeader(r, e.shiftKey);
+      });
       if (!readOnly) {
         const rResizer = document.createElement("div");
         rResizer.className = "xlsx-row-resizer";
@@ -426,6 +731,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           window.addEventListener("pointermove", onMove);
           window.addEventListener("pointerup", onUp);
         });
+        rResizer.addEventListener("click", (e) => e.stopPropagation());
         rth.appendChild(rResizer);
       }
       tr.appendChild(rth);
@@ -457,12 +763,22 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
             td.style.verticalAlign = cell.style.valign === "top" ? "top" : cell.style.valign === "bottom" ? "bottom" : "middle";
           }
         }
-        if (r === st.selRow && c === st.selCol) td.classList.add("selected");
         if (hitSet.has(key)) td.classList.add("pptx-search-hit");
 
-        td.addEventListener("click", () => {
-          commitInlineCell(true);
+        td.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0 || e.target?.closest?.("input")) return;
+          if (st.activeCellInput) commitInlineCell(true);
+          if (e.shiftKey) {
+            selectCell(r, c, true);
+            st.dragSelection = null;
+            return;
+          }
           selectCell(r, c);
+          st.dragSelection = { anchorRow: r, anchorCol: c };
+        });
+        td.addEventListener("pointerenter", () => {
+          if (!st.dragSelection) return;
+          setSelection(st.dragSelection.anchorRow, st.dragSelection.anchorCol, r, c);
         });
         td.addEventListener("dblclick", () => {
           selectCell(r, c);
@@ -475,15 +791,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     table.appendChild(tbody);
     gridWrapEl.textContent = "";
     gridWrapEl.appendChild(table);
-
-    const curCell = data.cells.get(`${st.selRow},${st.selCol}`);
-    const currentRef = formatCellRef(st.selRow, st.selCol);
-    cellRefEl.textContent = currentRef;
-    statusRefEl.textContent = currentRef;
-    syncFormatControls(curCell?.style || null);
-    if (document.activeElement !== formulaInputEl) {
-      formulaInputEl.value = curCell?.raw || "";
-    }
+    updateSelectionUi(data);
   }
 
   formulaInputEl.addEventListener("keydown", (e) => {
@@ -512,16 +820,50 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     render();
   });
   qAct("autosum").addEventListener("click", autoSumAtSelection);
-  qAct("clear-cell").addEventListener("click", () => mutate(() => wb.setCellValue(st.sheetIndex, st.selRow, st.selCol, "")));
-  qAct("align-l").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { horizontal: "left" })));
-  qAct("align-c").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { horizontal: "center" })));
-  qAct("align-r").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { horizontal: "right" })));
-  qAct("valign-t").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "top" })));
-  qAct("valign-c").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "center" })));
-  qAct("valign-b").addEventListener("click", () => mutate(() => wb.setCellAlignment(st.sheetIndex, st.selRow, st.selCol, { vertical: "bottom" })));
-  function patchSelectedStyle(patch) {
-    return mutate(() => wb.setCellStyle(st.sheetIndex, st.selRow, st.selCol, patch));
+  function clearSelectionContents() {
+    if (readOnly) return;
+    const bounds = selectionBounds();
+    mutate(() => {
+      let changed = false;
+      for (let r = bounds.r0; r <= bounds.r1; r++) {
+        for (let c = bounds.c0; c <= bounds.c1; c++) {
+          if (wb.setCellValue(st.sheetIndex, r, c, "")) changed = true;
+        }
+      }
+      return changed;
+    });
   }
+  function applySelectionAlignment(alignment) {
+    const bounds = selectionBounds();
+    return mutate(() => {
+      let changed = false;
+      for (let r = bounds.r0; r <= bounds.r1; r++) {
+        for (let c = bounds.c0; c <= bounds.c1; c++) {
+          if (wb.setCellAlignment(st.sheetIndex, r, c, alignment)) changed = true;
+        }
+      }
+      return changed;
+    });
+  }
+  function patchSelectedStyle(patch) {
+    const bounds = selectionBounds();
+    return mutate(() => {
+      let changed = false;
+      for (let r = bounds.r0; r <= bounds.r1; r++) {
+        for (let c = bounds.c0; c <= bounds.c1; c++) {
+          if (wb.setCellStyle(st.sheetIndex, r, c, patch)) changed = true;
+        }
+      }
+      return changed;
+    });
+  }
+  qAct("clear-cell").addEventListener("click", clearSelectionContents);
+  qAct("align-l").addEventListener("click", () => applySelectionAlignment({ horizontal: "left" }));
+  qAct("align-c").addEventListener("click", () => applySelectionAlignment({ horizontal: "center" }));
+  qAct("align-r").addEventListener("click", () => applySelectionAlignment({ horizontal: "right" }));
+  qAct("valign-t").addEventListener("click", () => applySelectionAlignment({ vertical: "top" }));
+  qAct("valign-c").addEventListener("click", () => applySelectionAlignment({ vertical: "center" }));
+  qAct("valign-b").addEventListener("click", () => applySelectionAlignment({ vertical: "bottom" }));
   qAct("bold").addEventListener("click", () => {
     const font = selectedCellStyle()?.font;
     patchSelectedStyle({ bold: !font?.bold });
@@ -560,7 +902,14 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   qAct("nofill").addEventListener("click", () => patchSelectedStyle({ fillColor: "" }));
   qAct("sheet-add").addEventListener("click", () => {
     const idx = mutate(() => wb.addSheet());
-    if (typeof idx === "number" && idx >= 0) { st.sheetIndex = idx; st.selRow = 0; st.selCol = 0; render(); }
+    if (typeof idx === "number" && idx >= 0) {
+      st.sheetIndex = idx;
+      st.selRow = 0;
+      st.selCol = 0;
+      st.extRow = 0;
+      st.extCol = 0;
+      render();
+    }
   });
   qAct("sheet-rename").addEventListener("click", () => renameSheetAt(st.sheetIndex));
   qAct("sheet-del").addEventListener("click", () => {
@@ -578,24 +927,97 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     if (m.sheetIndex !== st.sheetIndex) st.sheetIndex = m.sheetIndex;
     st.selRow = m.row;
     st.selCol = m.col;
+    st.extRow = m.row;
+    st.extCol = m.col;
     render();
-    selectCell(m.row, m.col);
+    updateSelectionUi(wb.getSheetData(st.sheetIndex), { scroll: true });
+  }
+  function refreshSearch({ keepIndex = false } = {}) {
+    st.searchMatches = wb.search(searchInputEl.value);
+    if (!st.searchMatches.length) {
+      st.searchIndex = -1;
+      searchCountEl.textContent = t("0 条", "0 matches");
+      render();
+      return;
+    }
+    st.searchIndex =
+      keepIndex && st.searchIndex >= 0
+        ? Math.min(st.searchIndex, st.searchMatches.length - 1)
+        : 0;
+    jumpSearch(st.searchIndex);
+  }
+  function replaceSearch(all = false) {
+    if (readOnly) return;
+    const query = searchInputEl.value;
+    const replacement = replaceInputEl.value;
+    if (!query || query === replacement) return;
+    let count = 0;
+    if (all) {
+      count = mutate(() => wb.replaceAll(query, replacement));
+      refreshSearch({ keepIndex: false });
+    } else {
+      const match = st.searchMatches[st.searchIndex];
+      if (!match) return;
+      const cell = wb.getSheetData(match.sheetIndex)?.cells.get(`${match.row},${match.col}`);
+      if (!cell || !cell.raw.toLowerCase().includes(query.toLowerCase())) return;
+      count = mutate(() => wb.replaceMatch(match, query, replacement, false));
+      refreshSearch({ keepIndex: true });
+    }
+    if (count > 0) setReplaceStatus(formatReplaceStatus(count));
   }
   qAct("find").addEventListener("click", () => {
     searchBarEl.hidden = !searchBarEl.hidden;
-    if (!searchBarEl.hidden) { searchInputEl.focus(); searchInputEl.select(); }
-    else { st.searchMatches = []; st.searchIndex = -1; render(); }
+    if (!searchBarEl.hidden) {
+      searchInputEl.focus();
+      searchInputEl.select();
+    } else {
+      st.searchMatches = [];
+      st.searchIndex = -1;
+      setReplaceStatus("");
+      render();
+    }
   });
-  qAct("search-close").addEventListener("click", () => { searchBarEl.hidden = true; st.searchMatches = []; st.searchIndex = -1; render(); });
+  qAct("search-close").addEventListener("click", () => {
+    searchBarEl.hidden = true;
+    st.searchMatches = [];
+    st.searchIndex = -1;
+    setReplaceStatus("");
+    render();
+  });
   searchInputEl.addEventListener("input", () => {
-    st.searchMatches = wb.search(searchInputEl.value);
-    st.searchIndex = st.searchMatches.length ? 0 : -1;
-    searchCountEl.textContent = st.searchMatches.length ? `1 / ${st.searchMatches.length}` : t("0 条", "0 matches");
-    if (st.searchIndex >= 0) jumpSearch(0);
-    else render();
+    setReplaceStatus("");
+    refreshSearch();
   });
+  replaceInputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      replaceSearch(false);
+    } else if (e.key === "Escape") {
+      qAct("search-close").click();
+    }
+  });
+  qAct("replace").addEventListener("click", () => replaceSearch(false));
+  qAct("replace-all").addEventListener("click", () => replaceSearch(true));
   qAct("search-next").addEventListener("click", () => { if (st.searchMatches.length) jumpSearch((st.searchIndex + 1) % st.searchMatches.length); });
   qAct("search-prev").addEventListener("click", () => { if (st.searchMatches.length) jumpSearch((st.searchIndex - 1 + st.searchMatches.length) % st.searchMatches.length); });
+
+  qAct("copy").addEventListener("click", () => copySelection(false));
+  qAct("cut").addEventListener("click", () => copySelection(true));
+  qAct("paste").addEventListener("click", () => void pasteClipboardText());
+  const onPointerUp = () => {
+    st.dragSelection = null;
+  };
+  const onPasteEvent = (e) => {
+    const target = e.target;
+    if (target && ["INPUT", "TEXTAREA"].includes(target.tagName)) return;
+    const text = e.clipboardData?.getData("text/plain");
+    if (typeof text === "string" && text) {
+      e.preventDefault();
+      void pasteClipboardText(text);
+    }
+  };
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("paste", onPasteEvent);
 
   const onKeyDown = (e) => {
     const mod = e.ctrlKey || e.metaKey;
@@ -606,9 +1028,26 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchBarEl.hidden = false; searchInputEl.focus(); return; }
     if (inInput) return;
+    const key = e.key.toLowerCase();
+    if (mod && key === "a") { e.preventDefault(); selectAllCells(); return; }
+    if (mod && key === "c") { e.preventDefault(); copySelection(false); return; }
+    if (mod && key === "x") {
+      if (!readOnly) {
+        e.preventDefault();
+        copySelection(true);
+      }
+      return;
+    }
+    if (mod && key === "v") {
+      if (!readOnly) {
+        e.preventDefault();
+        void pasteClipboardText();
+      }
+      return;
+    }
     if (e.altKey && e.key === "=" && !readOnly) { e.preventDefault(); autoSumAtSelection(); return; }
-    if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
-    if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+    if (mod && key === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (mod && key === "y") { e.preventDefault(); redo(); return; }
 
     if (!readOnly && !mod && !e.altKey && !e.isComposing) {
       if (e.key === "F2") {
@@ -628,13 +1067,20 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       }
     }
 
-    if (e.key === "ArrowUp") { e.preventDefault(); selectCell(st.selRow - 1, st.selCol); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); selectCell(st.selRow + 1, st.selCol); }
-    else if (e.key === "ArrowLeft") { e.preventDefault(); selectCell(st.selRow, st.selCol - 1); }
-    else if (e.key === "ArrowRight") { e.preventDefault(); selectCell(st.selRow, st.selCol + 1); }
+    const moveSelection = (dr, dc) => {
+      if (e.shiftKey) {
+        setSelection(st.selRow, st.selCol, st.extRow + dr, st.extCol + dc, { scroll: true });
+      } else {
+        selectCell(st.selRow + dr, st.selCol + dc);
+      }
+    };
+    if (e.key === "ArrowUp") { e.preventDefault(); moveSelection(-1, 0); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); moveSelection(1, 0); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); moveSelection(0, -1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); moveSelection(0, 1); }
     else if (e.key === "Tab") { e.preventDefault(); selectCell(st.selRow, st.selCol + (e.shiftKey ? -1 : 1)); }
     else if (e.key === "Delete" || e.key === "Backspace") {
-      if (!readOnly) { e.preventDefault(); mutate(() => wb.setCellValue(st.sheetIndex, st.selRow, st.selCol, "")); }
+      if (!readOnly) { e.preventDefault(); clearSelectionContents(); }
     } else if (e.key === "Enter" && !readOnly) {
       e.preventDefault();
       const td = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
@@ -655,6 +1101,9 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     dispose: () => {
       commitInlineCell(false);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("paste", onPasteEvent);
+      if (st.clipboardTimer) clearTimeout(st.clipboardTimer);
     },
   };
 }

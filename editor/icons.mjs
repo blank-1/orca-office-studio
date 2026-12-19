@@ -9,6 +9,9 @@ const svg = (body) =>
 export const ICONS = {
   undo: svg('<path d="M5.5 4 2.5 7l3 3M2.5 7h6.2a3.8 3.8 0 0 1 0 7.6H6.5"/>'),
   redo: svg('<path d="M10.5 4 13.5 7l-3 3M13.5 7H7.3a3.8 3.8 0 0 0 0 7.6h2.2"/>'),
+  copy: svg('<rect x="6" y="5" width="7.5" height="8.5" rx="1"/><path d="M3.5 11V3.5a1 1 0 0 1 1-1H10"/>'),
+  cut: svg('<path d="M6 5.5 12.5 12M10.5 5.5 4 12"/><circle cx="3.5" cy="12.5" r="1.4"/><circle cx="12.5" cy="12.5" r="1.4"/>'),
+  paste: svg('<rect x="4" y="3.5" width="8" height="10" rx="1"/><path d="M6 3.5V2.8h4v.7M5.5 7h5M5.5 9.5h4"/>'),
 
   alignLeft: svg('<path d="M2.5 4h11M2.5 8h7M2.5 12h11"/>'),
   alignCenter: svg('<path d="M2.5 4h11M4.5 8h7M2.5 12h11"/>'),

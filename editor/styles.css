@@ -321,11 +321,25 @@ textarea {
   vertical-align: middle;
 }
 
-.xlsx-cell.selected {
+ .xlsx-cell.selected {
   outline: 2px solid #2563eb;
   outline-offset: -2px;
   background: rgba(37, 99, 235, 0.06);
 }
+
+.xlsx-cell.range-selected {
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.xlsx-cell.range-selected.selected {
+  background: rgba(37, 99, 235, 0.16);
+}
+
+.xlsx-col-hdr.selected,
+ .xlsx-row-hdr.selected {
+  background: rgba(37, 99, 235, 0.18);
+  color: var(--primary);
+ }
 
 .xlsx-cell-input {
   width: 100%;
@@ -610,14 +624,21 @@ textarea {
  }
 
 /* Search Bar */
-.search-bar {
+ .search-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
   background: var(--card);
   border-bottom: 1px solid var(--border);
 }
+
+.clipboard-status {
+  color: var(--primary);
+  font-size: 12px;
+  white-space: nowrap;
+ }
 
 .search-bar[hidden] {
   display: none;

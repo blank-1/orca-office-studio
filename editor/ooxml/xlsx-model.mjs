@@ -5,6 +5,7 @@
  */
 
 import { ZipArchive } from "../zip.mjs";
+import { replaceLiteral } from "../replace-utils.mjs";
 import {
   NS_CT,
   NS_R,
@@ -1216,6 +1217,25 @@ export class XlsxWorkbook {
       }
     }
     return results;
+  }
+
+  replaceMatch(match, query, replacement, all = true) {
+    if (!match || !String(query || "").trim()) return 0;
+    const data = this.getSheetData(match.sheetIndex);
+    const cell = data?.cells.get(`${match.row},${match.col}`);
+    if (!cell) return 0;
+    const result = replaceLiteral(cell.raw, query, replacement, { all });
+    if (result.count <= 0) return 0;
+    return this.setCellValue(match.sheetIndex, match.row, match.col, result.text) ? result.count : 0;
+  }
+
+  replaceAll(query, replacement) {
+    if (!String(query || "").trim()) return 0;
+    let total = 0;
+    for (const match of this.search(query)) {
+      total += this.replaceMatch(match, query, replacement, true);
+    }
+    return total;
   }
 
   async exportBytes() {

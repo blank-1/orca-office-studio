@@ -7,6 +7,7 @@
 
 import { ZipArchive } from "../zip.mjs";
 import { getLang, t as translate } from "../i18n.mjs";
+import { replaceLiteral } from "../replace-utils.mjs";
 import {
   DEFAULT_COLOR_MAP,
   DEFAULT_THEME_COLORS,
@@ -2704,6 +2705,60 @@ export class PptxDeck {
       }
     }
     return results;
+  }
+
+  _findDataElement(elements, elemPath) {
+    for (const el of elements || []) {
+      if (el.path === elemPath) return el;
+      if (el.kind === "group") {
+        const hit = this._findDataElement(el.children, elemPath);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  replaceMatch(match, query, replacement, all = true) {
+    if (!match || !String(query || "").trim()) return 0;
+    const slide = this.getSlideData(match.slideIndex);
+    if (!slide) return 0;
+    if (match.kind === "notes") {
+      const result = replaceLiteral(slide.notesText || "", query, replacement, { all });
+      if (result.count <= 0) return 0;
+      return this.updateNotesText(match.slideIndex, result.text) ? result.count : 0;
+    }
+    const el = this._findDataElement(slide.elements, match.elemPath);
+    if (!el) return 0;
+    if (match.kind === "shape" && el.txBody) {
+      const result = replaceLiteral(txBodyPlainText(el.txBody), query, replacement, { all });
+      if (result.count <= 0) return 0;
+      return this.updateShapeText(match.slideIndex, match.elemPath, result.text) ? result.count : 0;
+    }
+    if (match.kind === "table" && el.kind === "table") {
+      const cell = el.table.rows?.[match.rowIndex]?.cells?.[match.colIndex];
+      if (!cell) return 0;
+      const result = replaceLiteral(txBodyPlainText(cell.txBody), query, replacement, { all });
+      if (result.count <= 0) return 0;
+      return this.updateTableCellText(
+        match.slideIndex,
+        match.elemPath,
+        match.rowIndex,
+        match.colIndex,
+        result.text,
+      )
+        ? result.count
+        : 0;
+    }
+    return 0;
+  }
+
+  replaceAll(query, replacement) {
+    if (!String(query || "").trim()) return 0;
+    let total = 0;
+    for (const match of this.search(query)) {
+      total += this.replaceMatch(match, query, replacement, true);
+    }
+    return total;
   }
 
   /** Serialize dirty XML parts back into the original ZIP container and return ArrayBuffer. */
