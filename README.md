@@ -24,6 +24,15 @@
 
 > Markdown 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图中切换。PDF 由 Orca 原生查看器处理；Draw.io 文件推荐使用社区插件 `lindoo67.drawio`；Excalidraw 编辑由 `stablyai.orca-excalidraw` 提供。
 
+## 平台支持
+
+| 平台 | OOXML Office | 旧版 Office | XMind / Markdown | Excalidraw | Draw.io |
+| --- | --- | --- | --- | --- | --- |
+| Windows | 可用（内置编辑器） | 需要本机 Microsoft Office、WPS Office 或 LibreOffice | 可用 | 可用（内置只读查看；完整编辑使用 Excalidraw 插件） | 由独立 `lindoo67.drawio` 插件提供，可用 |
+| Linux | 可用（内置编辑器） | 需要 LibreOffice 及对应组件：Writer（`.doc/.dot`）、Calc（`.xls/.xlt`）、Impress（`.ppt/.pps/.pot`）；建议安装完整的 `libreoffice` 包或至少安装 `libreoffice-writer + libreoffice-calc + libreoffice-impress` | 可用 | 可用（内置只读查看；完整编辑使用 Excalidraw 插件） | 由独立 `lindoo67.drawio` 插件提供，可用 |
+
+说明：`lindoo67.drawio` 与 Excalidraw 插件均为 `sandboxed-ui` 纯前端扩展，不依赖 Windows/Linux 专有路径或本机命令行工具。Draw.io 支持 `.drawio` 与 `.drawio.xml`。
+
 所有 Office 格式共用同一套 WPS 风格编辑界面、工具栏、底部状态栏、中文 / English 切换和编辑能力。工具栏下方统一显示模式栏：
 - **标准模式**（直接打开的 OOXML）：显示原格式与内置无损编辑引擎，提供“另存为副本”。
 - **兼容模式**（旧版 Office）：显示原格式、保存时自动写回提示与实际转换引擎，提供“另存为新版”，通过转换器输出按类型对应、宏禁用的新版格式：`.doc→.docx`、`.dot→.dotx`、`.xls→.xlsx`、`.xlt→.xltx`、`.ppt→.pptx`、`.pps→.ppsx`、`.pot→.potx`。
