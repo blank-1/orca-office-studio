@@ -10,8 +10,8 @@
   ],
   "id": "office-studio",
   "name": "Office Studio",
-  "version": "0.3.5",
-  "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), XMind, Markdown and Excalidraw offline, inside Orca tabs. 支持中文/English 界面切换。",
+  "version": "0.3.6",
+  "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), Draw.io, Excalidraw, XMind, Markdown and PDF offline, inside Orca tabs. 支持中文/English 界面切换。",
   "author": {
     "name": "crimama",
     "url": "https://github.com/crimama"
@@ -78,15 +78,58 @@
         "frame": "isolated"
       },
       {
-        "id": "excalidraw-viewer",
-        "title": "Excalidraw Viewer / 画板",
+        "id": "pdf-viewer",
+        "title": "PDF Viewer / PDF 阅读器",
+        "extensions": [
+          ".pdf"
+        ],
+        "entry": "editor/index.html",
+        "priority": "option",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      },
+      {
+        "id": "drawio-editor",
+        "title": "Draw.io Editor / Draw.io 编辑器",
+        "extensions": [
+          ".drawio",
+          ".drawio.xml",
+          ".dio"
+        ],
+        "entry": "editor/drawio/index.html",
+        "priority": "default",
+        "frame": "isolated"
+      },
+      {
+        "id": "excalidraw-editor",
+        "title": "Excalidraw Editor / Excalidraw 编辑器",
         "extensions": [
           ".excalidraw",
           ".excalidraw.json"
         ],
-        "entry": "editor/excalidraw.html",
-        "priority": "option",
-        "contentKind": "text",
+        "entry": "editor/excalidraw/index.html",
+        "priority": "default",
+        "frame": "isolated"
+      },
+      {
+        "id": "excalidraw-svg",
+        "title": "Excalidraw SVG / Excalidraw 图像",
+        "extensions": [
+          ".excalidraw.svg"
+        ],
+        "entry": "editor/excalidraw/image.html",
+        "priority": "default",
+        "frame": "isolated"
+      },
+      {
+        "id": "excalidraw-png",
+        "title": "Excalidraw PNG / Excalidraw 图像",
+        "extensions": [
+          ".excalidraw.png"
+        ],
+        "entry": "editor/excalidraw/image.html",
+        "priority": "default",
+        "contentKind": "bytes",
         "frame": "isolated"
       },
       {
@@ -103,6 +146,20 @@
         "priority": "option",
         "contentKind": "text",
         "frame": "isolated"
+      }
+    ],
+    "newFiles": [
+      {
+        "id": "office-drawio",
+        "title": "New Draw.io Diagram / 新建 Draw.io 图表",
+        "extension": ".drawio",
+        "template": "templates/empty.drawio"
+      },
+      {
+        "id": "office-excalidraw",
+        "title": "New Excalidraw Drawing / 新建 Excalidraw 画板",
+        "extension": ".excalidraw",
+        "template": "templates/empty.excalidraw"
       }
     ]
   }

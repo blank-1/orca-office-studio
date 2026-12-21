@@ -119,6 +119,9 @@ export const ICONS = {
   // XMind / shared
   chevronLeft: svg('<path d="M10 3 5 8l5 5"/>'),
   chevronRight: svg('<path d="m6 3 5 5-5 5"/>'),
+  fitPage: svg('<rect x="3" y="2.5" width="10" height="11" rx="1"/><path d="M5.5 5h1.5M9 5h1.5M5.5 11h1.5M9 11h1.5M5.5 5v1.5M10.5 5v1.5M5.5 11v-1.5M10.5 11v-1.5"/>'),
+  rotateLeft: svg('<path d="M3 8a5 5 0 1 0 1.5-3.6M3 1.8v3h3"/>'),
+  rotateRight: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 1.8v3h-3"/>'),
   expandAll: svg('<path d="M8 2v4M6 4l2-2 2 2M8 14v-4M6 12l2 2 2-2M2.5 8h11"/>'),
   collapseAll: svg('<path d="M8 6V2M6 3.5 8 6l2-2.5M8 10v4M6 12.5 8 10l2 2.5M2.5 8h11"/>'),
   mdTable: svg('<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M2.5 9.5h11M6 3v10M10 3v10"/>'),

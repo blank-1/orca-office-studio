@@ -1,16 +1,18 @@
 # Office Studio for Orca（中文 / English）
 
-用于 Orca 的离线 Office 与思维导图/文档编辑器。支持 OOXML Office、旧版 Office（`.doc` / `.xls` / `.ppt` 等）、XMind、Markdown 与 Excalidraw；界面可在工具栏即时切换 **中文 / English**，无需重新打开文件。
+用于 Orca 的离线 Office、流程图、画板、思维导图、Markdown 与 PDF 文档编辑器。所有支持格式均内置于本插件，无需额外安装其他编辑器插件；界面可在工具栏即时切换 **中文 / English**，无需重新打开文件。
 
 主要能力：
 
 - Office OOXML（PowerPoint / Word / Excel，含模板与宏变体）离线查看与编辑，保留原始 XML 与未修改内容；支持文档/幻灯片/表格查找替换
 - Excel 支持多单元格选区、整行整列选择、剪贴板复制/剪切/粘贴与批量格式操作
 - 旧版 Office（`.doc` / `.dot` / `.xls` / `.xlt` / `.ppt` / `.pps` / `.pot`）通过本机 Office/WPS 或 LibreOffice 自动转换后编辑并写回原格式；界面提供 WPS 风格兼容模式栏、转换引擎信息与“另存为新版”对应新版副本（如 `.docx` / `.xlsx` / `.pptx`，模板/放映对应 `.dotx` / `.xltx` / `.ppsx` / `.potx`）
+- Draw.io 离线编辑：多页图表、压缩/未压缩 XML、矢量图形库、样式/连线/文本编辑、撤销重做、PNG/SVG 导出与多语言界面
+- Excalidraw 完整离线编辑：手绘图形、文本、箭头、图片、画布/样式设置，以及带嵌入绘图场景的 `.excalidraw.svg` / `.excalidraw.png`
 - XMind 轻量编辑、主题搜索、复制主题/画布与 Markdown 导出
 - Markdown 实时预览、查找替换与快捷排版
-- Excalidraw 只读查看（完整编辑可使用 Orca 的 Excalidraw 插件）
-- 核心编辑器不包含第三方浏览器运行库：OOXML/XMind 的 ZIP 读写由 `editor/zip.mjs` 使用浏览器原生 `CompressionStream` / `DecompressionStream` 实现
+- PDF 阅读器：懒加载分页、文本层选择/复制、全文搜索与高亮、书签跳转、旋转、适应宽度/适应页面
+- OOXML/XMind 的 ZIP 读写由 `editor/zip.mjs` 使用浏览器原生 `CompressionStream` / `DecompressionStream` 实现
 
 ## 支持的格式
 
@@ -18,20 +20,22 @@
 | --- | --- | --- | --- |
 | Office | `.pptx .pptm .ppsx .ppsm .potx .potm .docx .docm .dotx .dotm .xlsx .xlsm .xltx .xltm` | 编辑并保存 OOXML | default |
 | Legacy Office | `.doc .dot .xls .xlt .ppt .pps .pot` | 通过本机 Office/WPS/LibreOffice 转换后编辑并写回旧格式 | default |
+| Draw.io | `.drawio .drawio.xml .dio` | 完整离线绘图编辑、多页、图形库、PNG/SVG 导出 | default |
+| Excalidraw | `.excalidraw .excalidraw.json .excalidraw.svg .excalidraw.png` | 完整离线绘图编辑（含嵌入场景的图像文件） | default |
 | XMind | `.xmind` | 现代 `content.json` 编辑；旧版 XML 只读 | default |
 | Markdown | `.md .markdown .mdown .mkd .mdx` | 源码编辑 + 实时预览 | option |
-| Excalidraw | `.excalidraw .excalidraw.json` | 只读查看；编辑可使用 Orca 的 Excalidraw 插件 | option |
+| PDF | `.pdf` | 离线只读阅读、文本层、搜索、书签、旋转与缩放 | option |
 
-> Markdown 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图中切换。PDF 由 Orca 原生查看器处理；Draw.io 文件推荐使用社区插件 `lindoo67.drawio`；Excalidraw 编辑由 `stablyai.orca-excalidraw` 提供。
+> Markdown 在 Orca 中已有原生编辑器，本插件以 `option` 优先级注册，可在文件视图中切换；PDF 同样以 `option` 优先级注册，可与 Orca 原生查看器互相切换。Draw.io、Excalidraw 与其他格式均直接使用本插件内置编辑器。
 
 ## 平台支持
 
-| 平台 | OOXML Office | 旧版 Office | XMind / Markdown | Excalidraw | Draw.io |
-| --- | --- | --- | --- | --- | --- |
-| Windows | 可用（内置编辑器） | 需要本机 Microsoft Office、WPS Office 或 LibreOffice | 可用 | 可用（内置只读查看；完整编辑使用 Excalidraw 插件） | 由独立 `lindoo67.drawio` 插件提供，可用 |
-| Linux | 可用（内置编辑器） | 需要 LibreOffice 及对应组件：Writer（`.doc/.dot`）、Calc（`.xls/.xlt`）、Impress（`.ppt/.pps/.pot`）；建议安装完整的 `libreoffice` 包或至少安装 `libreoffice-writer + libreoffice-calc + libreoffice-impress` | 可用 | 可用（内置只读查看；完整编辑使用 Excalidraw 插件） | 由独立 `lindoo67.drawio` 插件提供，可用 |
+| 平台 | OOXML Office | 旧版 Office | Draw.io / Excalidraw / XMind / Markdown / PDF |
+| --- | --- | --- | --- |
+| Windows | 可用（内置编辑器） | 需要本机 Microsoft Office、WPS Office 或 LibreOffice | 可用（全部内置，离线运行） |
+| Linux | 可用（内置编辑器） | 需要 LibreOffice 及对应组件：Writer（`.doc/.dot`）、Calc（`.xls/.xlt`）、Impress（`.ppt/.pps/.pot`）；建议安装完整的 `libreoffice` 包或至少安装 `libreoffice-writer + libreoffice-calc + libreoffice-impress` | 可用（全部内置，离线运行） |
 
-说明：`lindoo67.drawio` 与 Excalidraw 插件均为 `sandboxed-ui` 纯前端扩展，不依赖 Windows/Linux 专有路径或本机命令行工具。Draw.io 支持 `.drawio` 与 `.drawio.xml`。
+说明：Draw.io、Excalidraw、XMind、Markdown 与 PDF 编辑器均为纯前端离线实现，不依赖 Windows/Linux 专有路径或本机命令行工具；`.drawio.xml` 与 `.dio` 同样支持。
 
 所有 Office 格式共用同一套 WPS 风格编辑界面、工具栏、底部状态栏、中文 / English 切换和编辑能力。工具栏下方统一显示模式栏：
 - **标准模式**（直接打开的 OOXML）：显示原格式与内置无损编辑引擎，提供“另存为副本”。
@@ -77,6 +81,18 @@
 - 转换期间禁用宏与交互提示；不弹出 Office 窗口。转换依赖本机已安装的 Office、WPS 或 LibreOffice，未安装时会给出错误提示。
 - 复杂版式、VBA 项目、图表和嵌入对象由本机转换器决定保真度；保存前建议在副本上验证重要旧文档。
 
+### Draw.io（`.drawio` / `.drawio.xml` / `.dio`）
+- 内置 draw.io 离线编辑器：多页图表、压缩与未压缩 XML、保留自定义 `mxfile` 属性、未保存修改约 200ms 后同步到 Orca 缓冲区，保存仍由 Orca 管理。
+- 形状与编辑：内置通用、UML、ER、BPMN、流程图、基础形状与箭头库；支持拖放、连线、文本、样式面板、图层、撤销/重做、网格/背景/页面视图、画布缩放。
+- 界面：支持中文、英语、繁体中文、日语、韩语、德语、法语、西班牙语、意大利语、荷兰语、波兰语、葡萄牙语、俄语、土耳其语；默认跟随 Orca 界面语言，也可在编辑器内切换并记忆选择。
+- 导出：可从“编辑”菜单把选区或整张图复制为 PNG（4× 像素）或 SVG；文件保存通过 Orca 的 `Ctrl+S` 完成。
+- 隔离帧内离线运行，不加载外部 CDN；云端文件、在线模板搜索、AI 功能、远程图片/字体与第三方插件不在当前离线模式范围内。
+
+### PDF（`.pdf`）
+- 内置离线 PDF 阅读器（PDF.js 4.10.38）：按页懒加载并显示在连续滚动列表中，支持文本层选择与复制。
+- 工具栏提供上一页/下一页、页码跳转、书签目录、全文搜索与匹配高亮（上一个/下一个）、向左/向右旋转、缩小/放大、适应宽度与适应页面。
+- 只读打开，不修改原 PDF；通过工具栏模式栏与状态栏显示当前页与缩放状态。
+
 ### Markdown
 - 三种视图：分栏 / 编辑 / 预览，实时预览与分栏滚动同步，自动保存。
 - 语法：标题、段落、粗体/斜体/删除线、行内代码、围栏代码块（语言标签）、GFM 表格（左/中/右对齐）、嵌套列表与任务列表、多行引用、链接、安全的 `<https://>` 自动链接。
@@ -95,10 +111,12 @@
 - 导出：当前画布导出为 Markdown 大纲（`window.orca.files.saveAs`，不可用时按钮禁用）。
 - 旧版 `content.xml` / 裸 XML 文件：只读查看、搜索与折叠。
 
-### Excalidraw（`.excalidraw` / `.excalidraw.json`）
-- 内置轻量只读查看器：缩放、适应窗口，解析并渲染元素与嵌入图片。
-- 需要编辑时，可在 Orca 中安装 Excalidraw 编辑器插件并将文件关联到该插件。
-- 纯 JavaScript 解析与渲染，不依赖第三方运行库。
+### Excalidraw（`.excalidraw` / `.excalidraw.json` / `.excalidraw.svg` / `.excalidraw.png`）
+- 内置完整 Excalidraw 离线编辑器：手绘图形、文本、箭头、线条、图片、选择/移动/缩放、撤销/重做、复制粘贴、画布背景与主题设置。
+- 支持将绘图场景嵌入 `.excalidraw.svg` / `.excalidraw.png` 中，并在 Orca 中打开后继续编辑；可导出 PNG/SVG 图像。
+- 支持描边/背景/字体/透明度等样式面板、图层顺序、对齐、网格与吸附、缩放与平移；编辑内容通过 Orca 的缓冲区保存，支持自动保存与 `Ctrl+S`。
+- 跟随 Orca 浅色/深色主题；隔离帧离线运行，隐藏无法访问的外部图形库浏览入口。
+- 界面语言跟随 Orca，并提供 Excalidraw 多语言资源（中文、英语、日语、韩语、德语、法语、西班牙语等）。
 
 ## 键盘快捷键
 
@@ -121,6 +139,9 @@
 | XMind | `Ctrl+D` / `Ctrl+Z` / `Ctrl+Shift+Z` | 复制主题子树 / 撤销 / 重做 |
 | XMind | `Alt+↑↓` / `Alt+Shift+←→` | 同级移动 / 升级降级 |
 | XMind | `Ctrl+F` / `Enter` / `Shift+Enter` | 搜索主题与备注 / 下一个 / 上一个匹配 |
+| Draw.io | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+S` | 撤销 / 重做 / 保存（由 Orca 管理） |
+| Excalidraw | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+S` | 撤销 / 重做 / 保存（由 Orca 管理） |
+| PDF | `Ctrl+F` / `Enter` / `Shift+Enter` | 搜索 PDF / 下一个匹配 / 上一个匹配 |
 
 ## 安装与升级
 
@@ -155,24 +176,25 @@ orca plugin update local.office-studio
 
 - 插件使用 `trusted-worker` 执行配置和独立 Node worker（`worker/main.mjs`），仅在打开或保存旧版 Office 时调用本机 Office/WPS/LibreOffice 转换；Orca 会在安装/升级时提示该插件可在本机 Node 进程中运行，需要单独批准。
 - 旧格式转换逻辑位于 `worker/legacy-convert.mjs` 与 `worker/convert.ps1`，自定义编辑器通过 `window.orca.plugin.request(…)` 分块传输并调用转换服务。
-- 文本格式（Excalidraw / Markdown）使用独立入口页：`editor/excalidraw.html`、`editor/markdown.html`，分别设置 `window.__OFFICE_FORMAT__`。
-- 二进制格式（Office / XMind）共用 `editor/index.html` + `editor/main.mjs`。
-- `editor/main.mjs` 按文件格式动态加载对应的编辑器模块，不会加载无关编辑器代码。
+- 文本格式（Excalidraw / Markdown）使用独立入口页：`editor/excalidraw/index.html`、`editor/markdown.html`；二进制格式（Office / XMind / PDF）共用 `editor/index.html` + `editor/main.mjs`。
+- `editor/main.mjs` 按文件格式动态加载对应的编辑器模块，不会加载无关编辑器代码；PDF 通过 `editor/pdf-ui.mjs` 与 `editor/pdf-layout.mjs` 加载 `editor/vendor/pdfjs/`。
+- Draw.io 编辑器使用独立入口页 `editor/drawio/index.html`，运行时与图形库资源位于 `editor/drawio/`；Excalidraw 编辑器使用 `editor/excalidraw/index.html` 与 `editor/excalidraw/image.html`，资源位于 `editor/excalidraw/assets/`。
 - `editor/replace-utils.mjs` 提供 Office 编辑器共用的字面量、大小写不敏感替换逻辑（当前或全部替换，替换文本按字面值插入）。
 - `editor/zip.mjs` 提供零依赖 ZIP 读写：使用 `CompressionStream` / `DecompressionStream`（`deflate-raw`），原样保留未修改条目的压缩字节；不支持 ZIP64 与加密 ZIP。
-- 插件 frame 运行在严格 CSP 下（离线，`connect-src 'self' data: blob:`，禁止 iframe/eval），不加载外部 CDN 或第三方浏览器运行库。
+- 插件 frame 运行在严格 CSP 下（离线，`connect-src 'self' data: blob:`，禁止 iframe/eval），不加载外部 CDN；所有前端脚本与资源均在插件目录内加载。
+- 第三方运行时均已固定版本并保留许可证/声明：Draw.io 离线运行时（`editor/drawio/`，Apache-2.0，源自 jgraph/drawio 32.6.1），Excalidraw 编辑器（`editor/excalidraw/`，MIT，随附 `THIRD_PARTY_NOTICES.txt`），PDF.js 4.10.38（`editor/vendor/pdfjs/`，Apache-2.0）。许可证与声明分别位于对应目录。
 
 ## 开发与测试
 
 ```bash
 node --test index.test.mjs
-node --test zip.test.mjs markdown-extra.test.mjs markdown-blocks-extra.test.mjs xmind-search.test.mjs xmind-extra.test.mjs i18n.test.mjs worker/legacy-convert.test.mjs
+node --test zip.test.mjs markdown-extra.test.mjs markdown-blocks-extra.test.mjs xmind-search.test.mjs xmind-extra.test.mjs pdf-layout.test.mjs i18n.test.mjs worker/legacy-convert.test.mjs
 orca plugin test .
 orca plugin validate . --json
 orca plugin check . --json
 ```
 
-测试覆盖：原生 ZIP 读写（含独立生成的 ZIP 测试样本）、OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、Word 字体/删除线/高亮/缩进/表格列编辑、Excel 列插入删除（含单元格、列宽、合并区域）、Excel 剪贴板 TSV 编解码、DOCX/PPTX/XLSX 查找替换、旧格式转换映射（含现代 `.docx` / `.dotx` / `.xlsx` / `.xltx` / `.pptx` / `.ppsx` / `.potx` 导出计划与旧 `.pps` 保存格式）及分块传输、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、XMind 搜索/复制子树/Markdown 导出、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
+测试覆盖：原生 ZIP 读写（含独立生成的 ZIP 测试样本）、OOXML 模型往返读写、PPTX/DOCX/XLSX 编辑往返与 Excel 单元格格式、Word 字体/删除线/高亮/缩进/表格列编辑、Excel 列插入删除（含单元格、列宽、合并区域）、Excel 剪贴板 TSV 编解码、DOCX/PPTX/XLSX 查找替换、旧格式转换映射（含现代 `.docx` / `.dotx` / `.xlsx` / `.xltx` / `.pptx` / `.ppsx` / `.potx` 导出计划与旧 `.pps` 保存格式）及分块传输、Markdown 安全渲染/表格/任务/图片/嵌套块/自动链接/查找匹配、XMind 搜索/复制子树/Markdown 导出、PDF 布局/旋转/适应缩放计算、全插件静态 i18n 标题字典检查；`orca plugin check` 验证全部自定义编辑器无 issue/warning。
 
 ## 兼容性与限制
 
@@ -183,9 +205,11 @@ orca plugin check . --json
 - 旧格式编辑期间使用临时 OOXML 文件；文件内容不会上传到网络。转换进程会禁用宏和交互提示，但请仅打开可信来源文档。
 - 原生 ZIP 实现要求运行环境支持 `CompressionStream("deflate-raw")` / `DecompressionStream("deflate-raw")`（Orca 桌面端 Chromium 支持）；不支持 ZIP64 或加密 ZIP 文档。
 - XMind 旧版 `content.xml` / 裸 XML 文件为只读；现代 `content.json` 支持上述轻量编辑。
-- Excalidraw 内置查看器为只读；Office 复杂对象（图表、SmartArt、修订等）不保证完整编辑回写。
-- Markdown / Excalidraw 使用 `option` 优先级，可在 Orca 的“打开方式/文件视图”中切回其他编辑器。
+- Office 复杂对象（图表、SmartArt、修订等）不保证完整编辑回写；PDF 为只读查看，不提供 PDF 内容编辑。
+- Draw.io 在离线模式不提供云端存储、在线模板搜索、AI、远程图片/字体、MathJax、Visio/Mermaid 导入与第三方插件市场；导出菜单中的 PNG/SVG 图像为剪贴板导出，文件保存由 Orca 处理。Draw.io 运行时对超大/异常 XML 文件有大小与页面/元素上限保护。
+- Excalidraw 的图形库浏览入口依赖外部站点，离线模式下隐藏；仅使用本地保存的图形库与内置资源。`.excalidraw.svg` / `.excalidraw.png` 需要其中包含嵌入绘图场景才能编辑。
+- Markdown / PDF 使用 `option` 优先级，可在 Orca 的“打开方式/文件视图”中切回其他编辑器；Draw.io / Excalidraw 使用 `default` 优先级。
 
 ## License
 
-本项目使用 MIT License。
+本项目使用 MIT License。随附的 Draw.io 运行时（Apache-2.0）、Excalidraw 编辑器（MIT，含第三方声明）与 PDF.js（Apache-2.0）保留各自许可证与第三方声明文件，详见 `editor/drawio/LICENSE`、`editor/drawio/THIRD_PARTY_NOTICES.txt`、`editor/excalidraw/LICENSE`、`editor/excalidraw/THIRD_PARTY_NOTICES.txt` 与 `editor/vendor/pdfjs/LICENSE`。

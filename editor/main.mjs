@@ -13,7 +13,7 @@ const EDITOR_LOADERS = Object.freeze({
   docx: () => import("./docx-ui.mjs").then((mod) => mod.mountDocxEditor),
   xlsx: () => import("./xlsx-ui.mjs").then((mod) => mod.mountXlsxEditor),
   xmind: () => import("./xmind-ui.mjs").then((mod) => mod.mountXmindViewer),
-  excalidraw: () => import("./excalidraw-ui.mjs").then((mod) => mod.mountExcalidrawViewer),
+  pdf: () => import("./pdf-ui.mjs").then((mod) => mod.mountPdfViewer),
   markdown: () => import("./markdown-ui.mjs").then((mod) => mod.mountMarkdownEditor),
 });
 
@@ -40,7 +40,7 @@ const FORMAT_MAP = Object.freeze({
   xltx: "xlsx",
   xltm: "xlsx",
   xmind: "xmind",
-  excalidraw: "excalidraw",
+  pdf: "pdf",
   doc: "legacy",
   dot: "legacy",
   xls: "legacy",
@@ -529,7 +529,7 @@ async function handleDocument(doc) {
     return;
   }
 
-  const isTextKind = kind === "markdown" || kind === "excalidraw";
+  const isTextKind = kind === "markdown";
   if (isTextKind) {
     if (!content || content.kind !== "text" || typeof content.text !== "string") {
       setStatus(
@@ -572,7 +572,7 @@ async function handleDocument(doc) {
       bytes: !isTextKind ? content.bytes : undefined,
       text: isTextKind ? content.text : undefined,
       fileType: doc.fileType,
-      readOnly: kind === "excalidraw" ? true : hostState.readOnly,
+      readOnly: kind === "pdf" ? true : hostState.readOnly,
       initialSlideIndex: prevState.slideIndex || 0,
       initialSheetIndex: prevState.sheetIndex || 0,
       initialPageIndex: prevState.pageIndex || 0,

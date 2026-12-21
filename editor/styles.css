@@ -1415,37 +1415,6 @@ a.md-image-link {
   opacity: 1;
 }
 
-/* ------------------------------------------------------------------------ */
-/* Excalidraw viewer                                                        */
-/* ------------------------------------------------------------------------ */
-.badge-exc { background: #6965db; color: #ffffff; }
-
-.exc-viewport {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  background: var(--bg);
-}
-
-.exc-viewport[hidden] {
-  display: none;
-}
-
-.exc-scaler {
-  position: relative;
-}
-
-.exc-canvas {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-}
-
-.exc-canvas svg {
-  display: block;
-}
-
 .icon-btn.active {
   background: var(--primary);
   border-color: var(--primary);
@@ -1753,4 +1722,88 @@ html.dark .office-bar.legacy .office-ext {
 .docx-root .toolbar-sub,
 .pptx-root .toolbar-sub {
   height: auto;
+}
+
+/* PDF viewer */
+.pdf-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--canvas-bg);
+}
+
+.pdf-scroll[hidden] {
+  display: none;
+}
+
+.pdf-outline {
+  max-width: 190px;
+}
+
+.pdf-search {
+  width: 150px;
+  height: 24px;
+  padding: 0 6px;
+}
+
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.pdf-page {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 2px;
+  box-shadow: var(--slide-shadow);
+  overflow: hidden;
+}
+
+.pdf-text-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+
+.pdf-text-layer span,
+.pdf-text-layer br {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.pdf-text-layer ::selection {
+  background: rgba(37, 99, 235, 0.28);
+}
+
+::highlight(pdf-search) {
+  background-color: rgba(255, 213, 79, 0.5);
+}
+
+::highlight(pdf-search-current) {
+  background-color: rgba(255, 152, 0, 0.72);
+}
+
+.pdf-page canvas {
+  display: block;
 }

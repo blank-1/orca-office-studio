@@ -10,7 +10,6 @@ import { computeAutoSumFormula, encodeClipboardTable, parseClipboardTable } from
 import { replaceLiteral } from "./editor/replace-utils.mjs";
 import { renderMarkdown } from "./editor/markdown-ui.mjs";
 import { parseXmind } from "./editor/xmind-ui.mjs";
-import { parseExcalidraw } from "./editor/excalidraw-ui.mjs";
 
 /* --------------------------------------------------------------------------
  * Minimal zero-dependency XML DOM for Node.js unit testing
@@ -815,24 +814,6 @@ test("XMind parser reads content.json sheets and attached children", async () =>
     ["分支一", "分支二"],
   );
   assert.equal(sheets[0].root.children[0].children[0].title, "子主题");
-});
-
-test("Excalidraw parser drops deleted elements and keeps files/appState", () => {
-  const scene = parseExcalidraw(
-    JSON.stringify({
-      type: "excalidraw",
-      elements: [
-        { id: "a", type: "rectangle", x: 10, y: 20, width: 100, height: 60 },
-        { id: "b", type: "text", text: "hi", x: 0, y: 0, isDeleted: true },
-      ],
-      files: { f1: { dataURL: "data:image/png;base64,AAAA" } },
-      appState: { viewBackgroundColor: "#ffffff" },
-    }),
-  );
-  assert.equal(scene.elements.length, 1);
-  assert.equal(scene.elements[0].id, "a");
-  assert.equal(scene.files.f1.dataURL, "data:image/png;base64,AAAA");
-  assert.equal(scene.appState.viewBackgroundColor, "#ffffff");
 });
 
 test("XLSX cell formatting applies to one cell, preserves raw/formula, resets fill, and round-trips", async () => {

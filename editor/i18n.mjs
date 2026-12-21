@@ -155,6 +155,20 @@ const EN = {
   "图片": "image",
   "链接文字": "link text",
 
+  // PDF viewer
+  "正在加载 PDF…": "Loading PDF…",
+  "上一页": "Previous page",
+  "向左旋转": "Rotate left",
+  "向右旋转": "Rotate right",
+  "下一页": "Next page",
+  "页码": "Page number",
+  "适应宽度": "Fit width",
+  "适应页面": "Fit page",
+  "无法打开 PDF 文档。": "Unable to open PDF document.",
+  "书签": "Bookmarks",
+  "搜索 PDF…": "Search PDF…",
+  "搜索 PDF (Ctrl+F)": "Search PDF (Ctrl+F)",
+
   // XMind viewer
   "0 主题": "0 topics",
   "适应窗口": "Fit window",
@@ -164,11 +178,6 @@ const EN = {
   "无法打开 XMind 文件。": "Unable to open XMind file.",
   "未命名": "Untitled",
   "未找到思维导图内容": "No mind map content found",
-
-  // Excalidraw viewer
-  "正在加载 Excalidraw…": "Loading Excalidraw…",
-  "无法打开 Excalidraw 文件。": "Unable to open Excalidraw file.",
-  "0 元素": "0 elements",
 
   // Alignment glyphs
   "左": "L",
