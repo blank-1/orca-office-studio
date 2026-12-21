@@ -16,8 +16,8 @@
     "name": "crimama",
     "url": "https://github.com/crimama"
   },
-  "repository": "https://gitee.com/blank-1/orca-office-studio",
-  "homepage": "https://gitee.com/blank-1/orca-office-studio",
+  "repository": "https://github.com/blank-1/orca-office-studio",
+  "homepage": "https://github.com/blank-1/orca-office-studio",
   "license": "MIT",
   "icon": "assets/icon.png",
   "engines": {

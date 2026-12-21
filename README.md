@@ -118,7 +118,7 @@
 在 Orca Desktop 的 **Settings → Plugins** 中安装，或使用 CLI：
 
 ```bash
-orca plugin install https://gitee.com/blank-1/orca-office-studio.git
+orca plugin install https://github.com/blank-1/orca-office-studio.git
 ```
 
 插件使用 `trusted-worker` 以便调用本机 Office/WPS/LibreOffice 转换旧格式；安装或升级时 Orca 会显示它可在本机 Node 进程中运行，并要求单独批准。
