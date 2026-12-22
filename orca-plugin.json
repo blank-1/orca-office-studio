@@ -10,7 +10,7 @@
   ],
   "id": "office-studio",
   "name": "Office Studio",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "View and edit Office documents (.pptx/.docx/.xlsx and legacy .ppt/.doc/.xls via local LibreOffice/Office/WPS conversion), Draw.io, Excalidraw, XMind, Markdown and PDF offline, inside Orca tabs. 支持中文/English 界面切换。",
   "author": {
     "name": "crimama",

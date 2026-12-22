@@ -4,8 +4,14 @@
 
 import { DocxDocument } from "./ooxml/docx-model.mjs";
 import { resolveCssFont } from "./render.mjs";
-import { t } from "./i18n.mjs";
+import { onLanguageChange, t } from "./i18n.mjs";
 import { ICONS } from "./icons.mjs";
+import {
+  buildOutlineTree,
+  collectCollapsibleBlocks,
+  filterOutlineTree,
+  flattenOutlineTree,
+} from "./outline-tree.mjs";
 
 const MAX_UNDO = 50;
 
@@ -117,8 +123,20 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
 
       <div class="workspace">
         <aside data-role="outline-rail" class="outline-rail">
-          <div class="rail-header"><span class="meta-text">文档目录</span></div>
-          <div data-role="outline-list" class="outline-list"></div>
+          <div class="rail-header outline-header">
+            <span class="outline-title">
+              <span class="meta-text">文档目录</span>
+              <span data-role="outline-count" class="outline-count" aria-live="polite"></span>
+            </span>
+            <span class="outline-actions">
+              <button data-act="outline-expand-all" class="btn btn-icon icon-btn outline-action" title="展开全部" aria-label="展开全部">${ICONS.expandAll}</button>
+              <button data-act="outline-collapse-all" class="btn btn-icon icon-btn outline-action" title="折叠全部" aria-label="折叠全部">${ICONS.collapseAll}</button>
+            </span>
+          </div>
+          <div class="outline-filter-wrap">
+            <input data-role="outline-filter" class="outline-filter" type="search" placeholder="筛选标题…" title="筛选标题" aria-label="筛选标题" autocomplete="off" />
+          </div>
+          <div data-role="outline-list" class="outline-list" role="tree" aria-label="文档目录"></div>
         </aside>
         <main data-role="doc-viewport" class="canvas-viewport doc-viewport">
           <article data-role="doc-page" class="docx-page"></article>
@@ -159,6 +177,9 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const replaceStatusEl = qRole("replace-status");
   const outlineRailEl = qRole("outline-rail");
   const outlineListEl = qRole("outline-list");
+  const outlineFilterEl = qRole("outline-filter");
+  const outlineCountEl = qRole("outline-count");
+  const docViewportEl = qRole("doc-viewport");
   const pageEl = qRole("doc-page");
 
   const st = {
@@ -170,7 +191,20 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     searchMatches: [],
     searchIndex: -1,
     activeEditor: null,
+    outlineCollapsed: new Set(),
+    outlineFilter: "",
+    outlineActiveBlock: -1,
+    outlineItems: [],
   };
+  let outlineSuppressScrollSync = false;
+  let outlineJumpTimer = 0;
+  let outlineScrollRaf = 0;
+
+  function finishOutlineJump() {
+    outlineSuppressScrollSync = false;
+    clearTimeout(outlineJumpTimer);
+    docViewportEl.removeEventListener("scrollend", finishOutlineJump);
+  }
 
   function setSaveState(kind, label) {
     savePillEl.dataset.state = kind;
@@ -274,6 +308,222 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     }
   }
 
+  function appendHighlightedText(target, text, query) {
+    if (!query) {
+      target.textContent = text;
+      return;
+    }
+    const lowerText = text.toLowerCase();
+    const lowerQuery = query.toLowerCase();
+    let pos = 0;
+    while (pos < text.length) {
+      const hit = lowerText.indexOf(lowerQuery, pos);
+      if (hit < 0) {
+        target.appendChild(document.createTextNode(text.slice(pos)));
+        break;
+      }
+      if (hit > pos) target.appendChild(document.createTextNode(text.slice(pos, hit)));
+      const mark = document.createElement("mark");
+      mark.className = "outline-match-mark";
+      mark.textContent = text.slice(hit, hit + query.length);
+      target.appendChild(mark);
+      pos = hit + query.length;
+    }
+  }
+
+  function revealOutlineActiveRow({ smooth = false } = {}) {
+    const activeRow = outlineListEl.querySelector(".outline-row.active");
+    if (!activeRow) return;
+    const listRect = outlineListEl.getBoundingClientRect();
+    const rowRect = activeRow.getBoundingClientRect();
+    const margin = 6;
+    if (rowRect.top >= listRect.top + margin && rowRect.bottom <= listRect.bottom - margin) return;
+    const target = outlineListEl.scrollTop + (rowRect.top - listRect.top) - (listRect.height - rowRect.height) / 2;
+    if (typeof outlineListEl.scrollTo === "function") {
+      outlineListEl.scrollTo({ top: Math.max(0, target), behavior: smooth ? "smooth" : "auto" });
+    } else {
+      outlineListEl.scrollTop = Math.max(0, target);
+    }
+  }
+
+  function updateOutlineActive(blockIndex, { reveal = true } = {}) {
+    if (st.outlineActiveBlock === blockIndex) return;
+    st.outlineActiveBlock = blockIndex;
+    outlineListEl.querySelectorAll(".outline-row").forEach((rowEl) => {
+      const active = Number(rowEl.dataset.blockIndex) === blockIndex;
+      rowEl.classList.toggle("active", active);
+      const link = rowEl.querySelector(".outline-item");
+      if (!link) return;
+      if (active) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    });
+    if (reveal) revealOutlineActiveRow();
+  }
+
+  function toggleOutlineNode(blockIndex) {
+    if (st.outlineCollapsed.has(blockIndex)) st.outlineCollapsed.delete(blockIndex);
+    else st.outlineCollapsed.add(blockIndex);
+    renderOutline();
+  }
+
+  function jumpToOutlineItem(item) {
+    closeActiveEditor(true);
+    st.selectedBlock = item.blockIndex;
+    st.selectedCell = null;
+    st.outlineActiveBlock = item.blockIndex;
+    render();
+    const smooth =
+      typeof window === "undefined" ||
+      !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    outlineSuppressScrollSync = true;
+    clearTimeout(outlineJumpTimer);
+    docViewportEl.removeEventListener("scrollend", finishOutlineJump);
+    requestAnimationFrame(() => {
+      pageEl.querySelector(`[data-block-index="${item.blockIndex}"]`)?.scrollIntoView?.({
+        behavior: smooth ? "smooth" : "auto",
+        block: "start",
+      });
+      const supportsScrollEnd = "onscrollend" in docViewportEl;
+      if (supportsScrollEnd) {
+        docViewportEl.addEventListener("scrollend", finishOutlineJump, { once: true });
+      }
+      outlineJumpTimer = setTimeout(finishOutlineJump, supportsScrollEnd ? 1200 : smooth ? 900 : 120);
+    });
+  }
+
+  function syncOutlineActiveFromScroll() {
+    if (outlineSuppressScrollSync || outlineRailEl.hidden) return;
+    const items = st.outlineItems;
+    if (!items.length) return;
+    const viewportRect = docViewportEl.getBoundingClientRect();
+    const threshold =
+      viewportRect.top + Math.min(140, Math.max(56, viewportRect.height * 0.22));
+    let active = items[0].blockIndex;
+    for (const item of items) {
+      const el = pageEl.querySelector(`[data-block-index="${item.blockIndex}"]`);
+      if (!el) continue;
+      if (el.getBoundingClientRect().top <= threshold) active = item.blockIndex;
+      else break;
+    }
+    if (active !== st.outlineActiveBlock) updateOutlineActive(active);
+  }
+
+  function renderOutline({ preserveScroll = true, reveal = true } = {}) {
+    const prevScroll = outlineListEl.scrollTop;
+    const items = docModel.getOutline();
+    st.outlineItems = items;
+    const tree = buildOutlineTree(items);
+    const collapsible = collectCollapsibleBlocks(tree);
+    for (const blockIndex of [...st.outlineCollapsed]) {
+      if (!collapsible.has(blockIndex)) st.outlineCollapsed.delete(blockIndex);
+    }
+    const query = st.outlineFilter.trim();
+    const filtering = Boolean(query);
+    const filtered = filterOutlineTree(tree, query);
+    const roots = filtered.roots;
+    const total = items.length;
+    const matchCount = filtered.matchCount;
+
+    if (!items.some((item) => item.blockIndex === st.outlineActiveBlock)) {
+      st.outlineActiveBlock = items.some((item) => item.blockIndex === st.selectedBlock)
+        ? st.selectedBlock
+        : items[0]?.blockIndex ?? -1;
+    }
+
+    outlineCountEl.textContent =
+      total === 0 ? "" : filtering ? `${matchCount}/${total}` : String(total);
+    qAct("outline-expand-all").disabled = total === 0 || filtering;
+    qAct("outline-collapse-all").disabled = total === 0 || filtering;
+    outlineListEl.textContent = "";
+
+    if (total === 0) {
+      const empty = document.createElement("div");
+      empty.className = "outline-empty";
+      empty.innerHTML = `<span class="outline-empty-icon" aria-hidden="true">${ICONS.outline}</span>`;
+      const label = document.createElement("span");
+      label.textContent = t("没有标题样式", "No heading styles");
+      empty.appendChild(label);
+      outlineListEl.appendChild(empty);
+      return;
+    }
+    if (filtering && matchCount === 0) {
+      const empty = document.createElement("div");
+      empty.className = "outline-empty";
+      empty.innerHTML = `<span class="outline-empty-icon" aria-hidden="true">${ICONS.find}</span>`;
+      const label = document.createElement("span");
+      label.textContent = t("没有匹配的标题", "No matching headings");
+      empty.appendChild(label);
+      outlineListEl.appendChild(empty);
+      if (preserveScroll) outlineListEl.scrollTop = prevScroll;
+      else outlineListEl.scrollTop = 0;
+      return;
+    }
+
+    const rows = flattenOutlineTree(roots, {
+      collapsed: st.outlineCollapsed,
+      forceExpand: filtering,
+    });
+    for (const row of rows) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "outline-row";
+      if (row.blockIndex === st.outlineActiveBlock) rowEl.classList.add("active");
+      if (row.matched) rowEl.classList.add("outline-matched");
+      rowEl.dataset.blockIndex = String(row.blockIndex);
+      rowEl.style.setProperty("--depth", String(Math.min(7, row.depth)));
+      rowEl.setAttribute("role", "treeitem");
+      rowEl.setAttribute("aria-level", String(row.depth + 1));
+      if (row.hasChildren && !filtering) rowEl.setAttribute("aria-expanded", String(row.expanded));
+
+      if (row.hasChildren && !filtering) {
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "outline-toggle";
+        toggle.setAttribute("aria-expanded", String(row.expanded));
+        const toggleLabel = row.expanded
+          ? t("折叠子标题", "Collapse headings")
+          : t("展开子标题", "Expand headings");
+        toggle.setAttribute("aria-label", toggleLabel);
+        toggle.title = toggleLabel;
+        toggle.innerHTML = ICONS.chevronRight;
+        toggle.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleOutlineNode(row.blockIndex);
+        });
+        rowEl.appendChild(toggle);
+      } else {
+        const spacer = document.createElement("span");
+        spacer.className = "outline-toggle-spacer";
+        spacer.setAttribute("aria-hidden", "true");
+        rowEl.appendChild(spacer);
+      }
+
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = `outline-item outline-lvl-${Math.min(6, row.level)}`;
+      link.title = row.text;
+      if (row.blockIndex === st.outlineActiveBlock) link.setAttribute("aria-current", "location");
+      appendHighlightedText(link, row.text, filtering ? query : "");
+      link.addEventListener("click", () => jumpToOutlineItem(row));
+      rowEl.appendChild(link);
+
+      if (row.hasChildren && !filtering && !row.expanded) {
+        const badge = document.createElement("span");
+        badge.className = "outline-badge";
+        badge.textContent = `+${row.descendantCount}`;
+        badge.title = t(
+          `${row.descendantCount} 个隐藏子标题`,
+          `${row.descendantCount} hidden headings`,
+        );
+        rowEl.appendChild(badge);
+      }
+      outlineListEl.appendChild(rowEl);
+    }
+
+    if (preserveScroll) outlineListEl.scrollTop = prevScroll;
+    else outlineListEl.scrollTop = 0;
+    if (reveal) revealOutlineActiveRow();
+  }
+
   function render() {
     const blocks = docModel.getBlocks();
     if (st.selectedBlock >= blocks.length) st.selectedBlock = Math.max(0, blocks.length - 1);
@@ -338,24 +588,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
       tblRowHEl.value = String(selBlock.rows[st.selectedCell.row]?.heightPx || 32);
     }
 
-    // Outline
-    outlineListEl.textContent = "";
-    const outline = docModel.getOutline();
-    if (outline.length === 0) {
-      outlineListEl.innerHTML = `<div class="meta-text" style="padding:8px;">${t("没有标题样式", "No heading styles")}</div>`;
-    } else {
-      for (const item of outline) {
-        const btn = document.createElement("button");
-        btn.className = `outline-item outline-lvl-${Math.min(4, item.level)}`;
-        btn.textContent = item.text;
-        btn.addEventListener("click", () => {
-          st.selectedBlock = item.blockIndex;
-          render();
-          pageEl.querySelector(`[data-block-index="${item.blockIndex}"]`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-        });
-        outlineListEl.appendChild(btn);
-      }
-    }
+    renderOutline();
 
     // Search hits
     const hitSet = new Set(st.searchMatches.map((m) => m.blockIndex));
@@ -385,7 +618,11 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
         renderParagraphRuns(pDiv, block);
         pDiv.addEventListener("click", () => {
           st.selectedCell = null;
-          if (st.selectedBlock !== block.blockIndex) { st.selectedBlock = block.blockIndex; render(); }
+          if (st.selectedBlock !== block.blockIndex) {
+            st.selectedBlock = block.blockIndex;
+            if (block.headingLevel > 0) st.outlineActiveBlock = block.blockIndex;
+            render();
+          }
         });
         pDiv.addEventListener("dblclick", (e) => {
           e.stopPropagation();
@@ -529,7 +766,81 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     const show = outlineRailEl.hidden;
     outlineRailEl.hidden = !show;
     qAct("outline").classList.toggle("active", show);
+    if (show) {
+      revealOutlineActiveRow();
+      requestAnimationFrame(syncOutlineActiveFromScroll);
+    }
   });
+  qAct("outline-expand-all").addEventListener("click", () => {
+    st.outlineCollapsed.clear();
+    renderOutline();
+  });
+  qAct("outline-collapse-all").addEventListener("click", () => {
+    const tree = buildOutlineTree(docModel.getOutline());
+    st.outlineCollapsed = collectCollapsibleBlocks(tree);
+    renderOutline({ preserveScroll: false, reveal: false });
+  });
+  outlineFilterEl.addEventListener("input", () => {
+    st.outlineFilter = outlineFilterEl.value;
+    renderOutline({ preserveScroll: false, reveal: false });
+  });
+  outlineFilterEl.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      outlineFilterEl.value = "";
+      st.outlineFilter = "";
+      renderOutline({ preserveScroll: false, reveal: true });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const target =
+        outlineListEl.querySelector(".outline-row.outline-matched .outline-item") ||
+        outlineListEl.querySelector(".outline-item");
+      target?.click();
+    }
+  });
+  outlineListEl.addEventListener("keydown", (e) => {
+    const current = e.target.closest?.(".outline-item");
+    if (!current) return;
+    const links = [...outlineListEl.querySelectorAll(".outline-item")];
+    const idx = links.indexOf(current);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      let next = idx;
+      if (e.key === "ArrowDown") next = Math.min(links.length - 1, idx + 1);
+      else if (e.key === "ArrowUp") next = Math.max(0, idx - 1);
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = links.length - 1;
+      links[next]?.focus();
+      return;
+    }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const rowEl = current.closest(".outline-row");
+      if (!rowEl?.hasAttribute("aria-expanded")) return;
+      const expanded = rowEl.getAttribute("aria-expanded") === "true";
+      if (e.key === "ArrowLeft" && !expanded) return;
+      if (e.key === "ArrowRight" && expanded) return;
+      e.preventDefault();
+      const blockIndex = Number(rowEl.dataset.blockIndex);
+      toggleOutlineNode(blockIndex);
+      requestAnimationFrame(() => {
+        outlineListEl
+          .querySelector(`.outline-row[data-block-index="${blockIndex}"] .outline-item`)
+          ?.focus();
+      });
+    }
+  });
+  docViewportEl.addEventListener(
+    "scroll",
+    () => {
+      if (outlineSuppressScrollSync || outlineScrollRaf) return;
+      outlineScrollRaf = requestAnimationFrame(() => {
+        outlineScrollRaf = 0;
+        syncOutlineActiveFromScroll();
+      });
+    },
+    { passive: true },
+  );
+  const offLanguage = onLanguageChange(() => renderOutline());
   qAct("zoom-in").addEventListener("click", () => { st.zoom = Math.min(2, st.zoom + 0.15); render(); qAct("zoom-reset").textContent = `${Math.round(st.zoom * 100)}%`; });
   qAct("zoom-out").addEventListener("click", () => { st.zoom = Math.max(0.6, st.zoom - 0.15); render(); qAct("zoom-reset").textContent = `${Math.round(st.zoom * 100)}%`; });
   qAct("zoom-reset").addEventListener("click", () => { st.zoom = 1; render(); qAct("zoom-reset").textContent = "100%"; });
@@ -647,6 +958,9 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     dispose: () => {
       closeActiveEditor(false);
       window.removeEventListener("keydown", onKeyDown);
+      offLanguage();
+      finishOutlineJump();
+      cancelAnimationFrame(outlineScrollRaf);
       docModel.dispose();
     },
   };
