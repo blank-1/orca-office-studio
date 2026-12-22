@@ -2,7 +2,7 @@
  * Lossless Word (.docx / .docm) viewer & editor mounted inside Office Studio.
  */
 
-import { DocxDocument } from "./ooxml/docx-model.mjs";
+import { DocxDocument, DOCX_PAPER_SIZES } from "./ooxml/docx-model.mjs";
 import { resolveCssFont } from "./render.mjs";
 import { onLanguageChange, t } from "./i18n.mjs";
 import { ICONS } from "./icons.mjs";
@@ -89,6 +89,8 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
         <div class="toolbar-group">
           <button data-act="add-p" class="btn" title="添加段落">+ 段落</button>
           <button data-act="add-tbl" class="btn" title="添加表格">+ 表格</button>
+          <button data-act="add-img" class="btn" title="插入本地图片">+ 图片</button>
+          <input data-role="image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
           <span data-role="tbl-size-wrap" class="size-pair" hidden>
             <label class="size-chip" title="列宽">${ICONS.colWidth}<input data-role="tbl-col-w" class="size-input" type="number" min="30" max="700" step="10" /></label>
             <label class="size-chip" title="行高">${ICONS.rowHeight}<input data-role="tbl-row-h" class="size-input" type="number" min="18" max="400" step="4" /></label>
@@ -97,10 +99,14 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <button data-act="tbl-del-row" class="btn btn-icon icon-btn" title="删除行" hidden>${ICONS.deleteRow}</button>
           <button data-act="tbl-add-col" class="btn btn-icon icon-btn" title="插入列" hidden>${ICONS.insertCol}</button>
           <button data-act="tbl-del-col" class="btn btn-icon icon-btn" title="删除列" hidden>${ICONS.deleteCol}</button>
+          <button data-act="tbl-merge-right" class="btn btn-icon icon-btn" title="合并右侧单元格" hidden>${ICONS.mergeRight}</button>
+          <button data-act="tbl-merge-down" class="btn btn-icon icon-btn" title="合并下方单元格" hidden>${ICONS.mergeDown}</button>
+          <button data-act="tbl-split" class="btn btn-icon icon-btn" title="拆分单元格" hidden>${ICONS.splitCell}</button>
           <button data-act="del-block" class="btn btn-icon icon-btn btn-danger" title="删除当前块">${ICONS.trash}</button>
         </div>
         <span class="spacer"></span>
         <div class="toolbar-group">
+          <button data-act="page-setup" class="btn btn-icon icon-btn" title="页面设置">${ICONS.pageSetup}</button>
           <button data-act="find" class="btn btn-icon icon-btn" title="查找 (Ctrl+F)">${ICONS.find}</button>
           <button data-act="outline" class="btn btn-icon icon-btn active" title="切换目录">${ICONS.outline}</button>
         </div>
@@ -151,6 +157,51 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <button data-act="zoom-in" class="btn btn-icon icon-btn" title="放大">${ICONS.plus}</button>
         </div>
       </footer>
+      <div data-role="page-setup-panel" class="docx-page-setup-panel" hidden>
+        <div class="docx-panel-title">页面设置</div>
+        <div class="docx-panel-grid">
+          <label class="docx-panel-field">纸张
+            <select data-role="ps-paper" class="select-ctrl">
+              <option value="A4">A4</option>
+              <option value="Letter">Letter</option>
+              <option value="Legal">Legal</option>
+              <option value="A5">A5</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
+          <label class="docx-panel-field">方向
+            <select data-role="ps-orient" class="select-ctrl">
+              <option value="portrait">纵向</option>
+              <option value="landscape">横向</option>
+            </select>
+          </label>
+          <label class="docx-panel-field">宽度 (cm)
+            <input data-role="ps-width" class="size-input ps-size-input" type="number" min="5" max="50" step="0.1" />
+          </label>
+          <label class="docx-panel-field">高度 (cm)
+            <input data-role="ps-height" class="size-input ps-size-input" type="number" min="5" max="50" step="0.1" />
+          </label>
+        </div>
+        <div class="docx-panel-subtitle">页边距 (cm)</div>
+        <div class="docx-panel-grid">
+          <label class="docx-panel-field">上边距
+            <input data-role="ps-margin-top" class="size-input ps-size-input" type="number" min="0" max="12" step="0.1" />
+          </label>
+          <label class="docx-panel-field">右边距
+            <input data-role="ps-margin-right" class="size-input ps-size-input" type="number" min="0" max="12" step="0.1" />
+          </label>
+          <label class="docx-panel-field">下边距
+            <input data-role="ps-margin-bottom" class="size-input ps-size-input" type="number" min="0" max="12" step="0.1" />
+          </label>
+          <label class="docx-panel-field">左边距
+            <input data-role="ps-margin-left" class="size-input ps-size-input" type="number" min="0" max="12" step="0.1" />
+          </label>
+        </div>
+        <div class="docx-panel-footer">
+          <button data-act="ps-cancel" class="btn">取消</button>
+          <button data-act="ps-apply" class="btn btn-primary">应用</button>
+        </div>
+      </div>
     </div>
   `;
 
@@ -181,6 +232,17 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const outlineCountEl = qRole("outline-count");
   const docViewportEl = qRole("doc-viewport");
   const pageEl = qRole("doc-page");
+  const imageInputEl = qRole("image-input");
+  const pageSetupPanelEl = qRole("page-setup-panel");
+  const psPaperEl = qRole("ps-paper");
+  const psOrientEl = qRole("ps-orient");
+  const psWidthEl = qRole("ps-width");
+  const psHeightEl = qRole("ps-height");
+  const psMarginTopEl = qRole("ps-margin-top");
+  const psMarginRightEl = qRole("ps-margin-right");
+  const psMarginBottomEl = qRole("ps-margin-bottom");
+  const psMarginLeftEl = qRole("ps-margin-left");
+  const PX_PER_CM = 96 / 2.54;
 
   const st = {
     selectedBlock: 0,
@@ -524,6 +586,128 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     if (reveal) revealOutlineActiveRow();
   }
 
+  function syncPageSetupSizeInputs() {
+    const paper = psPaperEl.value;
+    const orient = psOrientEl.value;
+    const custom = paper === "custom";
+    psWidthEl.disabled = !custom;
+    psHeightEl.disabled = !custom;
+    if (!custom && DOCX_PAPER_SIZES[paper]) {
+      let { w, h } = DOCX_PAPER_SIZES[paper];
+      if (orient === "landscape") [w, h] = [h, w];
+      psWidthEl.value = (w / 15 / PX_PER_CM).toFixed(2);
+      psHeightEl.value = (h / 15 / PX_PER_CM).toFixed(2);
+    }
+  }
+
+  function openPageSetupPanel() {
+    const page = docModel.getPageSetup();
+    psPaperEl.value = DOCX_PAPER_SIZES[page.paper] ? page.paper : "custom";
+    psOrientEl.value = page.orientation;
+    psWidthEl.value = (page.widthPx / PX_PER_CM).toFixed(2);
+    psHeightEl.value = (page.heightPx / PX_PER_CM).toFixed(2);
+    psMarginTopEl.value = (page.marginTopPx / PX_PER_CM).toFixed(2);
+    psMarginRightEl.value = (page.marginRightPx / PX_PER_CM).toFixed(2);
+    psMarginBottomEl.value = (page.marginBottomPx / PX_PER_CM).toFixed(2);
+    psMarginLeftEl.value = (page.marginLeftPx / PX_PER_CM).toFixed(2);
+    syncPageSetupSizeInputs();
+    pageSetupPanelEl.hidden = false;
+  }
+
+  function closePageSetupPanel() {
+    pageSetupPanelEl.hidden = true;
+  }
+
+  function applyPageSetup() {
+    const paper = psPaperEl.value;
+    const orientation = psOrientEl.value === "landscape" ? "landscape" : "portrait";
+    let widthPx;
+    let heightPx;
+    if (paper !== "custom" && DOCX_PAPER_SIZES[paper]) {
+      let { w, h } = DOCX_PAPER_SIZES[paper];
+      if (orientation === "landscape") [w, h] = [h, w];
+      widthPx = w / 15;
+      heightPx = h / 15;
+    } else {
+      widthPx = Number(psWidthEl.value) * PX_PER_CM;
+      heightPx = Number(psHeightEl.value) * PX_PER_CM;
+      if (!(widthPx > 0 && heightPx > 0)) return;
+      if (orientation === "landscape" && widthPx < heightPx) [widthPx, heightPx] = [heightPx, widthPx];
+      if (orientation === "portrait" && widthPx > heightPx) [widthPx, heightPx] = [heightPx, widthPx];
+    }
+    const margins = [
+      psMarginTopEl.value,
+      psMarginRightEl.value,
+      psMarginBottomEl.value,
+      psMarginLeftEl.value,
+    ].map((value) => Number(value) * PX_PER_CM);
+    if (margins.some((value) => !Number.isFinite(value) || value < 0)) return;
+    const ok = mutate(() =>
+      docModel.updatePageSetup({
+        widthPx,
+        heightPx,
+        orientation,
+        marginTopPx: margins[0],
+        marginRightPx: margins[1],
+        marginBottomPx: margins[2],
+        marginLeftPx: margins[3],
+      }),
+    );
+    if (ok === true) closePageSetupPanel();
+  }
+
+  async function measureImageFile(file) {
+    try {
+      if (typeof createImageBitmap === "function") {
+        const bmp = await createImageBitmap(file);
+        const dims = { width: bmp.width, height: bmp.height };
+        bmp.close?.();
+        if (dims.width > 0 && dims.height > 0) return dims;
+      }
+    } catch {
+      // Fall back to HTMLImageElement below.
+    }
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const dims = { width: img.naturalWidth || 480, height: img.naturalHeight || 320 };
+        URL.revokeObjectURL(url);
+        resolve(dims);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve({ width: 480, height: 320 });
+      };
+      img.src = url;
+    });
+  }
+
+  async function insertImageFile(file) {
+    if (!file || readOnly) return;
+    const dims = await measureImageFile(file);
+    let buffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch {
+      return;
+    }
+    const idx = mutate(() =>
+      docModel.insertImage(st.selectedBlock, {
+        bytes: new Uint8Array(buffer),
+        mimeType: file.type || "image/png",
+        widthPx: dims.width || 480,
+        heightPx: dims.height || 320,
+        name: file.name || "Image",
+      }),
+    );
+    if (typeof idx === "number" && idx >= 0) {
+      st.selectedBlock = idx;
+      st.selectedCell = null;
+      render();
+    }
+  }
+
   function render() {
     const blocks = docModel.getBlocks();
     if (st.selectedBlock >= blocks.length) st.selectedBlock = Math.max(0, blocks.length - 1);
@@ -545,6 +729,8 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     qAct("save").disabled = readOnly;
     qAct("add-p").disabled = readOnly;
     qAct("add-tbl").disabled = readOnly;
+    qAct("add-img").disabled = readOnly;
+    qAct("page-setup").disabled = readOnly;
     qAct("del-block").disabled = readOnly || blocks.length <= 1;
 
     const selBlock = blocks[st.selectedBlock] || null;
@@ -557,6 +743,26 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     qAct("tbl-del-col").hidden = !isTbl;
     qAct("tbl-add-col").disabled = readOnly;
     qAct("tbl-del-col").disabled = readOnly || !isTbl || (selBlock.rows?.[0]?.cells?.length || 0) <= 1;
+    {
+      const cell = hasCell ? selBlock.rows?.[st.selectedCell.row]?.cells?.[st.selectedCell.col] : null;
+      const rowCells = hasCell ? selBlock.rows?.[st.selectedCell.row]?.cells || [] : [];
+      const right = hasCell ? rowCells[st.selectedCell.col + 1] : null;
+      const hasVmerge = (c) => Boolean(c && (c.vMergeContinue || c.vMergeRestart));
+      const canMergeRight =
+        Boolean(cell && right) && !hasVmerge(cell) && !hasVmerge(right);
+      const canMergeDown =
+        Boolean(cell) &&
+        !cell.vMergeContinue &&
+        st.selectedCell.row < (selBlock.rows?.length || 0) - 1;
+      const canSplit = Boolean(cell && ((cell.gridSpan || 1) > 1 || (cell.rowSpan || 1) > 1));
+      for (const a of ["tbl-merge-right", "tbl-merge-down", "tbl-split"]) {
+        qAct(a).hidden = !hasCell;
+        qAct(a).disabled = readOnly;
+      }
+      qAct("tbl-merge-right").disabled = readOnly || !canMergeRight;
+      qAct("tbl-merge-down").disabled = readOnly || !canMergeDown;
+      qAct("tbl-split").disabled = readOnly || !canSplit;
+    }
     tblSizeWrapEl.hidden = !hasCell;
     for (const a of ["valign-t", "valign-c", "valign-b"]) qAct(a).hidden = !hasCell;
     headingSelectEl.disabled = readOnly || !isPara;
@@ -594,7 +800,12 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     const hitSet = new Set(st.searchMatches.map((m) => m.blockIndex));
 
     // Page blocks
+    const pageSetup = docModel.getPageSetup();
     pageEl.textContent = "";
+    pageEl.style.width = `${pageSetup.widthPx}px`;
+    pageEl.style.maxWidth = "none";
+    pageEl.style.minHeight = `${pageSetup.heightPx}px`;
+    pageEl.style.padding = `${pageSetup.marginTopPx}px ${pageSetup.marginRightPx}px ${pageSetup.marginBottomPx}px ${pageSetup.marginLeftPx}px`;
     pageEl.style.transform = st.zoom === 1 ? "" : `scale(${st.zoom})`;
     pageEl.style.transformOrigin = "top center";
 
@@ -658,6 +869,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
             if (cell.vMergeContinue) return;
             const td = document.createElement("td");
             if (cell.gridSpan > 1) td.colSpan = cell.gridSpan;
+            if (cell.rowSpan > 1) td.rowSpan = cell.rowSpan;
             if (cell.fill) td.style.background = cell.fill;
             td.style.textAlign = cell.align === "center" ? "center" : cell.align === "right" ? "right" : "left";
             td.style.verticalAlign = cell.valign === "center" ? "middle" : cell.valign === "bottom" ? "bottom" : "top";
@@ -745,6 +957,46 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   qAct("add-tbl").addEventListener("click", () => {
     const idx = mutate(() => docModel.insertTable(st.selectedBlock, { rows: 3, cols: 3 }));
     if (typeof idx === "number" && idx >= 0) { st.selectedBlock = idx; render(); }
+  });
+  qAct("add-img").addEventListener("click", () => {
+    if (!readOnly) imageInputEl.click();
+  });
+  imageInputEl.addEventListener("change", () => {
+    const file = imageInputEl.files?.[0] || null;
+    imageInputEl.value = "";
+    void insertImageFile(file);
+  });
+  qAct("tbl-merge-right").addEventListener("click", () => {
+    const sc = st.selectedCell;
+    if (!sc) return;
+    mutate(() => docModel.mergeTableCellRight(sc.blockIndex, sc.row, sc.col));
+  });
+  qAct("tbl-merge-down").addEventListener("click", () => {
+    const sc = st.selectedCell;
+    if (!sc) return;
+    mutate(() => docModel.mergeTableCellDown(sc.blockIndex, sc.row, sc.col));
+  });
+  qAct("tbl-split").addEventListener("click", () => {
+    const sc = st.selectedCell;
+    if (!sc) return;
+    mutate(() => docModel.splitTableCell(sc.blockIndex, sc.row, sc.col));
+  });
+  qAct("page-setup").addEventListener("click", () => {
+    if (readOnly) return;
+    if (pageSetupPanelEl.hidden) openPageSetupPanel();
+    else closePageSetupPanel();
+  });
+  qAct("ps-cancel").addEventListener("click", closePageSetupPanel);
+  qAct("ps-apply").addEventListener("click", applyPageSetup);
+  psPaperEl.addEventListener("change", syncPageSetupSizeInputs);
+  psOrientEl.addEventListener("change", () => {
+    if (psPaperEl.value === "custom") {
+      const previousWidth = psWidthEl.value;
+      psWidthEl.value = psHeightEl.value;
+      psHeightEl.value = previousWidth;
+    } else {
+      syncPageSetupSizeInputs();
+    }
   });
   qAct("tbl-add-row").addEventListener("click", () => mutate(() => docModel.addTableRow(st.selectedBlock)));
   qAct("tbl-del-row").addEventListener("click", () => mutate(() => docModel.deleteTableRow(st.selectedBlock)));
@@ -941,6 +1193,11 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
       return;
     }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); searchBarEl.hidden = false; searchInputEl.focus(); return; }
+    if (e.key === "Escape" && !pageSetupPanelEl.hidden) {
+      e.preventDefault();
+      closePageSetupPanel();
+      return;
+    }
     if (inInput) return;
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
     else if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
@@ -957,6 +1214,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     exportBytes: () => docModel.exportBytes(),
     dispose: () => {
       closeActiveEditor(false);
+      closePageSetupPanel();
       window.removeEventListener("keydown", onKeyDown);
       offLanguage();
       finishOutlineJump();

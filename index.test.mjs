@@ -3,10 +3,16 @@ import test from "node:test";
 import { ZipArchive } from "./editor/zip.mjs";
 import { PptxDeck, txBodyPlainText } from "./editor/ooxml/model.mjs";
 import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
-import { XlsxWorkbook } from "./editor/ooxml/xlsx-model.mjs";
+import { XlsxWorkbook, transformFormulaReferences } from "./editor/ooxml/xlsx-model.mjs";
 import { resolveColorElement } from "./editor/ooxml/colors.mjs";
 import { resolveCssFont } from "./editor/render.mjs";
-import { computeAutoSumFormula, encodeClipboardTable, parseClipboardTable } from "./editor/xlsx-ui.mjs";
+import {
+  computeAutoSumFormula,
+  computeCurrentRegion,
+  detectHeaderRow,
+  encodeClipboardTable,
+  parseClipboardTable,
+} from "./editor/xlsx-ui.mjs";
 import { replaceLiteral } from "./editor/replace-utils.mjs";
 import { renderMarkdown } from "./editor/markdown-ui.mjs";
 import { parseXmind } from "./editor/xmind-ui.mjs";
@@ -1063,4 +1069,288 @@ test("Office models replace text in paragraphs, tables, shapes, notes and cells"
   assert.equal(wb.replaceAll("alpha", "Y"), 2);
   assert.equal(wb.getSheetData(0).cells.get("0,0").raw, "X Y");
   assert.equal(wb.getSheetData(0).cells.get("0,1").raw, "Y");
+});
+
+test("Excel freeze panes, sort, auto filter and formula reference sync round-trip", async () => {
+  const zip = new ZipArchive();
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Score</t></is></c></row>
+    <row r="2"><c r="A2" t="inlineStr"><is><t>Alice</t></is></c><c r="B2"><v>80</v></c></row>
+    <row r="3"><c r="A3" t="inlineStr"><is><t>Bob</t></is></c><c r="B3"><v>100</v></c></row>
+    <row r="4"><c r="A4" t="inlineStr"><is><t>Cara</t></is></c><c r="B4"><v>50</v></c></row>
+    <row r="5"><c r="A5" t="inlineStr"><is><t>Total</t></is></c><c r="B5"><f>SUM(B2:B4)</f><v>230</v></c></row>
+  </sheetData>
+</worksheet>`);
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+
+  const wb = await XlsxWorkbook.load(bytes, xmlCodec);
+  assert.equal(wb.setFreeze(0, 1, 1), true);
+  assert.equal(wb.sortRows(0, { row0: 1, row1: 3, keyCol: 1, direction: "asc" }), true);
+  let data = wb.getSheetData(0);
+  assert.equal(data.freezeRows, 1);
+  assert.equal(data.freezeCols, 1);
+  assert.equal(data.cells.get("1,0").display, "Cara");
+  assert.equal(data.cells.get("2,0").display, "Alice");
+  assert.equal(data.cells.get("3,0").display, "Bob");
+  assert.equal(data.cells.get("4,1").formula, "SUM(B2:B4)");
+
+  assert.equal(wb.setAutoFilter(0, { r0: 0, c0: 0, r1: 4, c1: 2 }), true);
+  assert.equal(wb.setAutoFilterCriteria(0, 1, ["100"]), true);
+  data = wb.getSheetData(0);
+  assert.ok(data.rowHidden.has(1));
+  assert.ok(data.rowHidden.has(2));
+  assert.ok(!data.rowHidden.has(3));
+  assert.ok(data.rowHidden.has(4));
+  assert.equal(data.autoFilter.filters.get(1).has("100"), true);
+
+  const reloaded = await XlsxWorkbook.load(await wb.exportBytes(), xmlCodec);
+  let rd = reloaded.getSheetData(0);
+  assert.equal(rd.freezeRows, 1);
+  assert.equal(rd.freezeCols, 1);
+  assert.equal(rd.cells.get("3,0").display, "Bob");
+  assert.equal(rd.autoFilter.filters.get(1).has("100"), true);
+  assert.ok(rd.rowHidden.has(1));
+  assert.equal(reloaded.setAutoFilterCriteria(0, 1, null), true);
+  rd = reloaded.getSheetData(0);
+  assert.equal(rd.rowHidden.size, 0);
+  assert.equal(reloaded.removeAutoFilter(0), true);
+  assert.equal(reloaded.getSheetData(0).autoFilter, null);
+
+  const wb2 = await XlsxWorkbook.load(bytes, xmlCodec);
+  assert.equal(wb2.insertRow(0, 2), true);
+  let d2 = wb2.getSheetData(0);
+  assert.equal(d2.cells.get("5,1").formula, "SUM(B2:B5)");
+  assert.equal(d2.cells.get("5,1").display, "230");
+  assert.equal(wb2.deleteRow(0, 2), true);
+  d2 = wb2.getSheetData(0);
+  assert.equal(d2.cells.get("4,1").formula, "SUM(B2:B4)");
+  assert.equal(d2.cells.get("4,1").display, "230");
+  assert.equal(wb2.deleteRow(0, 1), true);
+  d2 = wb2.getSheetData(0);
+  assert.equal(d2.cells.get("3,1").formula, "SUM(B2:B3)");
+  assert.equal(d2.cells.get("3,1").display, "150");
+
+  const wb3 = await XlsxWorkbook.load(bytes, xmlCodec);
+  assert.equal(wb3.insertColumn(0, 1), true);
+  let d3 = wb3.getSheetData(0);
+  assert.equal(d3.cells.get("4,2").formula, "SUM(C2:C4)");
+  assert.equal(d3.cells.get("4,2").display, "230");
+  assert.equal(wb3.deleteColumn(0, 1), true);
+  d3 = wb3.getSheetData(0);
+  assert.equal(d3.cells.get("4,1").formula, "SUM(B2:B4)");
+});
+
+test("formula references preserve strings, absolute markers and cross-sheet targets", () => {
+  const opts = { formulaSheetName: "Sheet1", targetSheetName: "Sheet1" };
+  assert.equal(
+    transformFormulaReferences('SUM(A1:A3)+$B$2+IF(C2>0,"A2",A2)', {
+      ...opts,
+      operation: "insert-row",
+      index: 1,
+    }),
+    'SUM(A1:A4)+$B$3+IF(C3>0,"A2",A3)',
+  );
+  assert.equal(
+    transformFormulaReferences("SUM(A1:A3)+B2", { ...opts, operation: "delete-row", index: 1 }),
+    "SUM(A1:A2)+#REF!",
+  );
+  assert.equal(
+    transformFormulaReferences("Other!B2+'My Sheet'!B3", {
+      formulaSheetName: "Sheet1",
+      targetSheetName: "Other",
+      operation: "insert-col",
+      index: 1,
+    }),
+    "Other!C2+'My Sheet'!B3",
+  );
+  assert.equal(
+    transformFormulaReferences("'My Sheet'!A2", {
+      formulaSheetName: "Other",
+      targetSheetName: "My Sheet",
+      operation: "delete-row",
+      index: 1,
+    }),
+    "#REF!",
+  );
+});
+
+test("Excel current region and header detection helpers", () => {
+  const cells = new Map([
+    ["0,0", { raw: "Name", display: "Name" }],
+    ["0,1", { raw: "Score", display: "Score" }],
+    ["1,0", { raw: "Alice", display: "Alice" }],
+    ["1,1", { raw: "80", display: "80" }],
+    ["2,0", { raw: "Bob", display: "Bob" }],
+    ["2,1", { raw: "100", display: "100" }],
+  ]);
+  const data = { cells, rowCount: 20, colCount: 10 };
+  const region = computeCurrentRegion(data, 1, 1);
+  assert.deepEqual(region, { r0: 0, c0: 0, r1: 2, c1: 1 });
+  assert.equal(detectHeaderRow(data, region), true);
+  assert.equal(detectHeaderRow(data, { r0: 1, c0: 0, r1: 2, c1: 1 }), false);
+});
+
+test("Word page setup, image insertion, and table merge/split round-trip", async () => {
+  const zip = new ZipArchive();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`);
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>Before</w:t></w:r></w:p>
+    <w:tbl>
+      <w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>C1</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>A2</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>B2</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>C2</w:t></w:r></w:p></w:tc>
+      </w:tr>
+      <w:tr>
+        <w:tc><w:p><w:r><w:t>A3</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>B3</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>C3</w:t></w:r></w:p></w:tc>
+      </w:tr>
+    </w:tbl>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`);
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+  const doc = await DocxDocument.load(bytes, xmlCodec);
+
+  let page = doc.getPageSetup();
+  assert.equal(page.paper, "A4");
+  assert.equal(page.orientation, "portrait");
+  assert.equal(page.marginTopPx, 96);
+  assert.equal(
+    doc.updatePageSetup({
+      paper: "Letter",
+      orientation: "landscape",
+      marginTopPx: 48,
+      marginRightPx: 72,
+      marginBottomPx: 60,
+      marginLeftPx: 84,
+    }),
+    true,
+  );
+  page = doc.getPageSetup();
+  assert.equal(page.paper, "Letter");
+  assert.equal(page.orientation, "landscape");
+  assert.equal(page.widthPx, 1056);
+  assert.equal(page.heightPx, 816);
+  assert.deepEqual(
+    [page.marginTopPx, page.marginRightPx, page.marginBottomPx, page.marginLeftPx],
+    [48, 72, 60, 84],
+  );
+
+  assert.equal(doc.mergeTableCellDown(1, 0, 1), true);
+  let table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells[1].rowSpan, 2);
+  assert.equal(table.rows[0].cells[1].vMergeRestart, true);
+  assert.equal(table.rows[1].cells[1].vMergeContinue, true);
+  assert.ok(table.rows[0].cells[1].plainText.includes("B1"));
+  assert.ok(table.rows[0].cells[1].plainText.includes("B2"));
+  assert.equal(doc.mergeTableCellDown(1, 0, 1), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells[1].rowSpan, 3);
+  assert.ok(table.rows[0].cells[1].plainText.includes("B3"));
+  assert.equal(table.rows[2].cells[1].vMergeContinue, true);
+  assert.equal(doc.splitTableCell(1, 0, 1), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells[1].rowSpan, 1);
+  assert.equal(table.rows[1].cells[1].vMergeContinue, false);
+  assert.equal(table.rows[2].cells[1].vMergeContinue, false);
+
+  assert.equal(doc.mergeTableCellRight(1, 0, 0), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells.length, 2);
+  assert.equal(table.rows[0].cells[0].gridSpan, 2);
+  assert.ok(table.rows[0].cells[0].plainText.includes("A1"));
+  assert.ok(table.rows[0].cells[0].plainText.includes("B1"));
+  assert.equal(doc.splitTableCell(1, 0, 0), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells.length, 3);
+  assert.equal(table.rows[0].cells[0].gridSpan, 1);
+  assert.equal(table.rows[0].cells[2].plainText, "C1");
+
+  assert.equal(doc.mergeTableCellRight(1, 0, 0), true);
+  assert.equal(doc.mergeTableCellDown(1, 0, 0), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells[0].gridSpan, 2);
+  assert.equal(table.rows[0].cells[0].rowSpan, 2);
+  assert.equal(table.rows[1].cells.length, 2);
+  assert.equal(table.rows[1].cells[0].vMergeContinue, true);
+  assert.equal(table.rows[0].cells[0].plainText.includes("A1"), true);
+  assert.equal(table.rows[0].cells[0].plainText.includes("A2"), true);
+  assert.equal(doc.splitTableCell(1, 0, 0), true);
+  table = doc.getBlocks()[1];
+  assert.equal(table.rows[0].cells.length, 3);
+  assert.equal(table.rows[1].cells.length, 3);
+  assert.equal(table.rows[0].cells[0].gridSpan, 1);
+  assert.equal(table.rows[0].cells[0].rowSpan, 1);
+
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const imageIndex = doc.insertImage(0, {
+    bytes: png,
+    mimeType: "image/png",
+    widthPx: 200,
+    heightPx: 100,
+    name: "dot.png",
+  });
+  assert.equal(imageIndex, 1);
+  let blocks = doc.getBlocks();
+  assert.equal(blocks[1].kind, "paragraph");
+  assert.equal(blocks[1].images.length, 1);
+  assert.equal(blocks[1].images[0].mediaPath, "word/media/image1.png");
+  assert.equal(blocks[1].images[0].widthPx, 200);
+  assert.equal(doc.updateParagraphText(1, "Caption"), true);
+  blocks = doc.getBlocks();
+  assert.equal(blocks[1].plainText, "Caption");
+  assert.equal(blocks[1].images.length, 1);
+
+  const exported = await doc.exportBytes();
+  const reloaded = await DocxDocument.load(exported, xmlCodec);
+  const rpage = reloaded.getPageSetup();
+  assert.equal(rpage.paper, "Letter");
+  assert.equal(rpage.orientation, "landscape");
+  assert.equal(rpage.widthPx, 1056);
+  assert.equal(rpage.heightPx, 816);
+  const rblocks = reloaded.getBlocks();
+  assert.equal(rblocks[1].plainText, "Caption");
+  assert.equal(rblocks[1].images[0].mediaPath, "word/media/image1.png");
+  const rtbl = rblocks[2];
+  assert.equal(rtbl.kind, "table");
+  assert.equal(rtbl.rows[0].cells.length, 3);
+  assert.equal(rtbl.rows[0].cells[0].plainText.includes("A1"), true);
+
+  const exportedZip = await ZipArchive.loadAsync(exported);
+  const ct = await exportedZip.file("[Content_Types].xml").async("string");
+  assert.ok(ct.includes('Extension="png"'));
+  assert.ok(ct.includes('ContentType="image/png"'));
+  const rels = await exportedZip.file("word/_rels/document.xml.rels").async("string");
+  assert.ok(rels.includes('Target="media/image1.png"'));
 });

@@ -129,4 +129,17 @@ export const ICONS = {
   note: svg('<path d="M4 2.5h6l2.5 2.5v8.5H4z"/><path d="M9.5 2.5V5.5H12.5M6 8h4M6 10.5h4"/>'),
   arrowUp: svg('<path d="M8 13V3M4.5 6.5 8 3l3.5 3.5"/>'),
   arrowDown: svg('<path d="M8 3v10M4.5 9.5 8 13l3.5-3.5"/>'),
+
+  // Spreadsheet data tools
+  sortAsc: svg('<path d="M2.5 4h5M2.5 8h3.5M2.5 12h2M11.5 12V4M8.8 6.7 11.5 4l2.7 2.7"/>'),
+  sortDesc: svg('<path d="M2.5 4h2M2.5 8h3.5M2.5 12h5M11.5 4v8M8.8 9.3l2.7 2.7 2.7-2.7"/>'),
+  filter: svg('<path d="M2.5 3.5h11l-4.1 4.9v3.8l-2.8 1.2V8.4L2.5 3.5Z"/>'),
+  freezePanes: svg('<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M2.5 6.5h11M6.5 3v10"/><path d="M4.5 5h.1M8.5 5h3.5"/>'),
+  unfreezePanes: svg('<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M2.5 6.5h11M6.5 3v10M2.5 13l11-11"/>'),
+
+  // Word table and page tools
+  mergeRight: svg('<rect x="2.5" y="3.5" width="4.5" height="9" rx="0.8"/><rect x="9" y="3.5" width="4.5" height="9" rx="0.8"/><path d="M5 8h6M8.5 6.5 10 8l-1.5 1.5"/>'),
+  mergeDown: svg('<rect x="3.5" y="2.5" width="9" height="4.5" rx="0.8"/><rect x="3.5" y="9" width="9" height="4.5" rx="0.8"/><path d="M8 5v6M6.5 8.5 8 10l1.5-1.5"/>'),
+  splitCell: svg('<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M8 3v10M2.5 8h11M5.3 8 6.8 6.5M10.7 8l-1.5 1.5"/>'),
+  pageSetup: svg('<path d="M4 2.5h8a.8.8 0 0 1 .8.8v9.4a.8.8 0 0 1-.8.8H4a.8.8 0 0 1-.8-.8V3.3A.8.8 0 0 1 4 2.5ZM5.5 5.5h5M5.5 8h5M5.5 10.5h3"/><path d="M11.5 2v2.5H14" transform="scale(0.82) translate(2 1)"/>'),
 };

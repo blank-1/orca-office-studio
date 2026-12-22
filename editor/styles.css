@@ -377,10 +377,12 @@ textarea {
 
 .doc-viewport {
   align-items: flex-start;
+  justify-content: flex-start;
   padding: 24px 16px 48px;
 }
 
 .docx-page {
+  flex: 0 0 auto;
   width: 100%;
   max-width: 820px;
   min-height: 980px;
@@ -389,6 +391,7 @@ textarea {
   box-shadow: var(--slide-shadow);
   border-radius: 4px;
   padding: 48px 56px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -447,6 +450,76 @@ textarea {
   line-height: 1.5;
   outline: none;
   resize: vertical;
+}
+.docx-root {
+  position: relative;
+}
+
+.docx-page-setup-panel {
+  position: absolute;
+  top: 72px;
+  right: 12px;
+  z-index: 2000;
+  width: 310px;
+  max-width: calc(100vw - 24px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  font-size: 12px;
+}
+
+.docx-page-setup-panel[hidden] {
+  display: none;
+}
+
+.docx-panel-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.docx-panel-subtitle {
+  margin-top: 2px;
+  color: var(--muted-fg);
+  font-weight: 600;
+}
+
+.docx-panel-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.docx-panel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted-fg);
+  white-space: nowrap;
+}
+
+.docx-panel-field .select-ctrl,
+.docx-panel-field .ps-size-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.docx-panel-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
 }
 
 /* XLSX Editor Styles */
@@ -516,7 +589,7 @@ textarea {
   z-index: 2;
 }
 
-.xlsx-corner { left: 0; top: 0; width: 42px; z-index: 4; }
+.xlsx-corner { left: 0; top: 0; width: 42px; z-index: 8; }
 .xlsx-col-hdr { top: 0; min-width: 104px; width: 104px; height: 24px; }
 .xlsx-row-hdr { left: 0; width: 42px; height: 24px; z-index: 3; }
 
@@ -560,6 +633,167 @@ textarea {
   font-size: 12px;
   background: #ffffff;
   color: #111827;
+}
+.xlsx-grid tr[hidden] {
+  display: none;
+}
+
+.xlsx-col-hdr.frozen-col {
+  z-index: 6;
+}
+
+.xlsx-row-hdr.frozen-row {
+  z-index: 6;
+}
+
+.xlsx-cell {
+  position: relative;
+}
+
+.xlsx-cell.frozen-row,
+.xlsx-cell.frozen-col {
+  position: sticky;
+  background: #ffffff;
+}
+
+.xlsx-cell.frozen-row {
+  z-index: 3;
+}
+
+.xlsx-cell.frozen-col {
+  z-index: 4;
+}
+
+.xlsx-cell.frozen-row.frozen-col {
+  z-index: 5;
+}
+
+.xlsx-cell.frozen-row.range-selected,
+.xlsx-cell.frozen-col.range-selected {
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.xlsx-cell.frozen-row.range-selected.selected,
+.xlsx-cell.frozen-col.range-selected.selected {
+  background: rgba(37, 99, 235, 0.16);
+}
+
+.xlsx-filter-head {
+  padding-right: 20px;
+}
+
+.xlsx-filter-btn {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.xlsx-filter-btn:hover {
+  background: #e2e8f0;
+  color: #1e293b;
+}
+
+.xlsx-filter-btn.active {
+  color: var(--primary);
+  border-color: rgba(37, 99, 235, 0.4);
+  background: rgba(37, 99, 235, 0.1);
+}
+
+.xlsx-filter-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.xlsx-filter-popup {
+  position: fixed;
+  z-index: 2000;
+  width: 236px;
+  max-height: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  font-size: 12px;
+}
+
+.xlsx-filter-popup-title {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xlsx-filter-popup-search {
+  width: 100%;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.xlsx-filter-popup-actions,
+.xlsx-filter-popup-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.xlsx-filter-popup-values {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.xlsx-filter-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 4px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xlsx-filter-value:hover {
+  background: var(--muted);
+}
+
+.xlsx-filter-value[hidden] {
+  display: none;
+}
+
+.xlsx-filter-value span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sheet-tabs-bar {

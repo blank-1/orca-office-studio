@@ -9,7 +9,10 @@ import { t as translate } from "../i18n.mjs";
 import { replaceLiteral } from "../replace-utils.mjs";
 import { cssToOoxmlHex } from "./colors.mjs";
 import {
+  NS_A,
+  NS_CT,
   NS_R,
+  NS_REL,
   attr,
   child,
   children,
@@ -26,6 +29,67 @@ import {
 } from "./xml-util.mjs";
 
 export const NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const NS_WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+const NS_PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+const REL_TYPE_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+const IMAGE_TYPE_MAP = {
+  "image/png": { ext: "png", contentType: "image/png" },
+  "image/jpeg": { ext: "jpeg", contentType: "image/jpeg" },
+  "image/jpg": { ext: "jpeg", contentType: "image/jpeg" },
+  "image/gif": { ext: "gif", contentType: "image/gif" },
+  "image/webp": { ext: "webp", contentType: "image/webp" },
+  "image/svg+xml": { ext: "svg", contentType: "image/svg+xml" },
+  "image/bmp": { ext: "bmp", contentType: "image/bmp" },
+};
+
+export const DOCX_PAPER_SIZES = {
+  A4: { w: 11906, h: 16838 },
+  Letter: { w: 12240, h: 15840 },
+  Legal: { w: 12240, h: 20160 },
+  A5: { w: 8391, h: 11906 },
+};
+
+const SECT_ORDER = [
+  "headerReference", "footerReference", "footnotePr", "endnotePr", "type", "pgSz",
+  "pgMar", "paperSrc", "pgBorders", "lnNumType", "pgNumType", "cols", "formProt",
+  "vAlign", "noEndnote", "titlePg", "textDirection", "bidi", "rtlGutter", "docGrid",
+  "printerSettings", "sectPrChange",
+];
+
+const TCPR_ORDER = [
+  "cnfStyle", "tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd", "noWrap",
+  "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark",
+];
+
+function ensureOrderedWChild(doc, parent, tag, order) {
+  const existing = child(parent, tag);
+  if (existing) return existing;
+  const el = createEl(doc, NS_W, `w:${tag}`);
+  const target = order.indexOf(tag);
+  for (const ch of children(parent)) {
+    const idx = order.indexOf(localName(ch));
+    if (idx > target) {
+      parent.insertBefore(el, ch);
+      return el;
+    }
+  }
+  parent.appendChild(el);
+  return el;
+}
+
+function setXmlnsAttr(el, prefix, ns) {
+  const name = `xmlns:${prefix}`;
+  try {
+    if (typeof el.setAttributeNS === "function") {
+      el.setAttributeNS("http://www.w3.org/2000/xmlns/", name, ns);
+    } else {
+      el.setAttribute(name, ns);
+    }
+  } catch {
+    el.setAttribute(name, ns);
+  }
+}
 
 const HIGHLIGHT_COLORS = Object.freeze({
   yellow: "#fef08a",
@@ -266,6 +330,7 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
       const vMergeEl = tcPr ? child(tcPr, "vMerge") : null;
       const vMergeVal = vMergeEl ? wAttr(vMergeEl, "val") : null;
       const vMergeContinue = Boolean(vMergeEl && vMergeVal !== "restart");
+      const vMergeRestart = Boolean(vMergeEl && vMergeVal === "restart");
       const shdEl = tcPr ? child(tcPr, "shd") : null;
       const fill = shdEl ? parseColorHex(wAttr(shdEl, "fill")) : null;
       const vAlignEl = tcPr ? child(tcPr, "vAlign") : null;
@@ -276,6 +341,9 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
       cells.push({
         gridSpan,
         vMergeContinue,
+        vMergeRestart,
+        rowSpan: 1,
+        gridCol: 0,
         fill,
         valign,
         align: paragraphs[0]?.align || "left",
@@ -284,7 +352,29 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
         plainText,
       });
     }
+    let gridCursor = 0;
+    for (const cell of cells) {
+      cell.gridCol = gridCursor;
+      gridCursor += cell.gridSpan;
+    }
     rows.push({ heightPx, cells });
+  }
+  for (let r = 0; r < rows.length; r++) {
+    for (const cell of rows[r].cells) {
+      if (cell.vMergeContinue) {
+        cell.rowSpan = 0;
+        continue;
+      }
+      cell.rowSpan = 1;
+      if (!cell.vMergeRestart) continue;
+      for (let rr = r + 1; rr < rows.length; rr++) {
+        const next = rows[rr].cells.find(
+          (candidate) => candidate.gridCol === cell.gridCol && candidate.vMergeContinue,
+        );
+        if (!next) break;
+        cell.rowSpan += 1;
+      }
+    }
   }
   return {
     kind: "table",
@@ -298,11 +388,14 @@ function applyTextToWordParagraph(doc, pEl, newText) {
   const pPr = child(pEl, "pPr");
   const firstR = child(pEl, "r");
   const templateRPr = firstR ? child(firstR, "rPr") : null;
+  const preserved = [];
 
-  for (const ch of children(pEl)) {
-    if (localName(ch) !== "pPr") {
-      pEl.removeChild(ch);
+  for (const ch of [...children(pEl)]) {
+    if (localName(ch) === "pPr") continue;
+    if (descendants(ch, "drawing").length > 0 || descendants(ch, "pict").length > 0) {
+      preserved.push(ch.cloneNode(true));
     }
+    pEl.removeChild(ch);
   }
 
   const lines = String(newText ?? "").replace(/\r\n/g, "\n").split("\n");
@@ -317,9 +410,64 @@ function applyTextToWordParagraph(doc, pEl, newText) {
     pEl.appendChild(r);
   });
 
+  for (const run of preserved) pEl.appendChild(run);
+
   if (pPr && pEl.firstChild !== pPr) {
     pEl.insertBefore(pPr, pEl.firstChild);
   }
+}
+
+function getRowCellsWithGrid(tr) {
+  let gridStart = 0;
+  return children(tr, "tc").map((tc, cellIndex) => {
+    const tcPr = child(tc, "tcPr");
+    const gridSpanEl = tcPr ? child(tcPr, "gridSpan") : null;
+    const gridSpan = gridSpanEl ? Math.max(1, Number(wAttr(gridSpanEl, "val")) || 1) : 1;
+    const vMerge = tcPr ? child(tcPr, "vMerge") : null;
+    const vMergeVal = vMerge ? wAttr(vMerge, "val") : null;
+    const info = {
+      tc,
+      tcPr,
+      cellIndex,
+      gridStart,
+      gridSpan,
+      vMerge,
+      vMergeContinue: Boolean(vMerge && vMergeVal !== "restart"),
+      vMergeRestart: Boolean(vMerge && vMergeVal === "restart"),
+    };
+    gridStart += gridSpan;
+    return info;
+  });
+}
+
+function ensureTcPr(tc, doc) {
+  let tcPr = child(tc, "tcPr");
+  if (!tcPr) {
+    tcPr = createEl(doc, NS_W, "w:tcPr");
+    tc.insertBefore(tcPr, tc.firstChild);
+  }
+  return tcPr;
+}
+
+function setVmerge(doc, tc, mode) {
+  const tcPr = ensureTcPr(tc, doc);
+  removeChildren(tcPr, ["vMerge"]);
+  if (!mode) return;
+  const vm = ensureOrderedWChild(doc, tcPr, "vMerge", TCPR_ORDER);
+  if (mode === "restart") vm.setAttribute("w:val", "restart");
+}
+
+function makeEmptyCellLike(doc, templateTc) {
+  const clone = templateTc.cloneNode(true);
+  const tcPr = child(clone, "tcPr");
+  if (tcPr) removeChildren(tcPr, ["gridSpan", "vMerge"]);
+  const ps = children(clone, "p");
+  const templateP = ps[0] || null;
+  for (const p of ps) clone.removeChild(p);
+  const p = templateP ? templateP.cloneNode(true) : createEl(doc, NS_W, "w:p");
+  applyTextToWordParagraph(doc, p, "");
+  clone.appendChild(p);
+  return clone;
 }
 
 export class DocxDocument {
@@ -347,7 +495,7 @@ export class DocxDocument {
   }
 
   async _loadParts() {
-    for (const path of ["word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml"]) {
+    for (const path of ["word/document.xml", "word/_rels/document.xml.rels", "word/styles.xml", "[Content_Types].xml"]) {
       const f = this.zip.file(path);
       if (f) {
         const text = await f.async("string");
@@ -965,6 +1113,417 @@ export class DocxDocument {
     th.setAttribute("w:val", String(Math.max(240, Math.round(heightPx * 15))));
     th.setAttribute("w:hRule", "atLeast");
     trPr.appendChild(th);
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  getPageSetup() {
+    const body = this._getBody();
+    const sectPr = body ? child(body, "sectPr") : null;
+    const pgSz = sectPr ? child(sectPr, "pgSz") : null;
+    const pgMar = sectPr ? child(sectPr, "pgMar") : null;
+    let wTwips = 11906;
+    let hTwips = 16838;
+    if (pgSz) {
+      const w = Number(wAttr(pgSz, "w"));
+      const h = Number(wAttr(pgSz, "h"));
+      if (Number.isFinite(w) && w > 0) wTwips = w;
+      if (Number.isFinite(h) && h > 0) hTwips = h;
+    }
+    const marginTwips = (name) => {
+      const raw = pgMar ? Number(wAttr(pgMar, name)) : NaN;
+      return Number.isFinite(raw) && raw >= 0 ? raw : 1440;
+    };
+    const top = marginTwips("top");
+    const right = marginTwips("right");
+    const bottom = marginTwips("bottom");
+    const left = marginTwips("left");
+    const minSide = Math.min(wTwips, hTwips);
+    const maxSide = Math.max(wTwips, hTwips);
+    let paper = "custom";
+    for (const [name, size] of Object.entries(DOCX_PAPER_SIZES)) {
+      if (size.w === minSide && size.h === maxSide) {
+        paper = name;
+        break;
+      }
+    }
+    return {
+      widthPx: Math.round(wTwips / 15),
+      heightPx: Math.round(hTwips / 15),
+      marginTopPx: Math.round(top / 15),
+      marginRightPx: Math.round(right / 15),
+      marginBottomPx: Math.round(bottom / 15),
+      marginLeftPx: Math.round(left / 15),
+      paper,
+      orientation: wTwips > hTwips ? "landscape" : "portrait",
+    };
+  }
+
+  updatePageSetup(patch = {}) {
+    if (!patch || typeof patch !== "object") return false;
+    const doc = this.xmlDocs.get("word/document.xml");
+    const body = this._getBody();
+    if (!doc || !body) return false;
+    let sectPr = child(body, "sectPr");
+    if (!sectPr) {
+      sectPr = createEl(doc, NS_W, "w:sectPr");
+      body.appendChild(sectPr);
+    }
+    const current = this.getPageSetup();
+    let widthPx = Number.isFinite(Number(patch.widthPx)) ? Number(patch.widthPx) : current.widthPx;
+    let heightPx = Number.isFinite(Number(patch.heightPx)) ? Number(patch.heightPx) : current.heightPx;
+    if (patch.paper && DOCX_PAPER_SIZES[patch.paper]) {
+      const size = DOCX_PAPER_SIZES[patch.paper];
+      widthPx = size.w / 15;
+      heightPx = size.h / 15;
+    }
+    if (patch.orientation === "landscape" && widthPx < heightPx) {
+      [widthPx, heightPx] = [heightPx, widthPx];
+    } else if (patch.orientation === "portrait" && widthPx > heightPx) {
+      [widthPx, heightPx] = [heightPx, widthPx];
+    }
+    widthPx = Math.max(200, Math.min(5000, widthPx));
+    heightPx = Math.max(200, Math.min(5000, heightPx));
+    const clampMargin = (value, fallback) => {
+      const n = Number.isFinite(Number(value)) ? Number(value) : fallback;
+      return Math.max(0, Math.min(n, Math.min(widthPx, heightPx) / 2 - 4));
+    };
+    const marginTopPx = clampMargin(patch.marginTopPx, current.marginTopPx);
+    const marginRightPx = clampMargin(patch.marginRightPx, current.marginRightPx);
+    const marginBottomPx = clampMargin(patch.marginBottomPx, current.marginBottomPx);
+    const marginLeftPx = clampMargin(patch.marginLeftPx, current.marginLeftPx);
+
+    const pgSz = ensureOrderedWChild(doc, sectPr, "pgSz", SECT_ORDER);
+    pgSz.setAttribute("w:w", String(Math.round(widthPx * 15)));
+    pgSz.setAttribute("w:h", String(Math.round(heightPx * 15)));
+    if (widthPx > heightPx) pgSz.setAttribute("w:orient", "landscape");
+    else pgSz.removeAttribute("w:orient");
+
+    const existingPgMar = child(sectPr, "pgMar");
+    const header = existingPgMar ? (wAttr(existingPgMar, "header") || "720") : "720";
+    const footer = existingPgMar ? (wAttr(existingPgMar, "footer") || "720") : "720";
+    const gutter = existingPgMar ? (wAttr(existingPgMar, "gutter") || "0") : "0";
+    const pgMar = ensureOrderedWChild(doc, sectPr, "pgMar", SECT_ORDER);
+    pgMar.setAttribute("w:top", String(Math.round(marginTopPx * 15)));
+    pgMar.setAttribute("w:right", String(Math.round(marginRightPx * 15)));
+    pgMar.setAttribute("w:bottom", String(Math.round(marginBottomPx * 15)));
+    pgMar.setAttribute("w:left", String(Math.round(marginLeftPx * 15)));
+    pgMar.setAttribute("w:header", header);
+    pgMar.setAttribute("w:footer", footer);
+    pgMar.setAttribute("w:gutter", gutter);
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  _ensureContentTypesDoc() {
+    let ct = this.xmlDocs.get("[Content_Types].xml");
+    if (!ct) {
+      ct = this.parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="${NS_CT}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
+      this.xmlDocs.set("[Content_Types].xml", ct);
+    }
+    return ct;
+  }
+
+  _ensureImageDefaultContentType(ext, contentType) {
+    const ct = this._ensureContentTypesDoc();
+    for (const def of descendants(ct.documentElement, "Default")) {
+      if ((attr(def, "Extension") || "").toLowerCase() === ext.toLowerCase()) return;
+    }
+    const def = createEl(ct, NS_CT, "Default");
+    def.setAttribute("Extension", ext);
+    def.setAttribute("ContentType", contentType);
+    ct.documentElement.insertBefore(def, ct.documentElement.firstChild);
+    this.dirtyParts.add("[Content_Types].xml");
+  }
+
+  _ensureDocumentRelsDoc() {
+    const path = "word/_rels/document.xml.rels";
+    let rels = this.xmlDocs.get(path);
+    if (!rels) {
+      rels = this.parseXml(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS_REL}"/>`);
+      this.xmlDocs.set(path, rels);
+    }
+    return rels;
+  }
+
+  _nextRelId(relsDoc) {
+    let max = 0;
+    for (const rel of descendants(relsDoc.documentElement, "Relationship")) {
+      const m = (attr(rel, "Id") || "").match(/^rId(\d+)$/);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return `rId${max + 1}`;
+  }
+
+  insertImage(afterBlockIndex, { bytes, mimeType = "image/png", widthPx, heightPx, name = "Image" } = {}) {
+    if (!bytes) return -1;
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (!u8.length) return -1;
+    const doc = this.xmlDocs.get("word/document.xml");
+    const body = this._getBody();
+    if (!doc || !body) return -1;
+    const imageType = IMAGE_TYPE_MAP[String(mimeType).toLowerCase()] || IMAGE_TYPE_MAP["image/png"];
+    let n = 1;
+    while (this.zip.file(`word/media/image${n}.${imageType.ext}`)) n++;
+    const mediaPath = `word/media/image${n}.${imageType.ext}`;
+    this.zip.file(mediaPath, u8, { compression: "STORE" });
+    this._ensureImageDefaultContentType(imageType.ext, imageType.contentType);
+
+    const relsDoc = this._ensureDocumentRelsDoc();
+    const rId = this._nextRelId(relsDoc);
+    const relEl = createEl(relsDoc, NS_REL, "Relationship");
+    relEl.setAttribute("Id", rId);
+    relEl.setAttribute("Type", REL_TYPE_IMAGE);
+    relEl.setAttribute("Target", `media/image${n}.${imageType.ext}`);
+    relsDoc.documentElement.appendChild(relEl);
+    this.dirtyParts.add("word/_rels/document.xml.rels");
+    this.rels.set(rId, {
+      id: rId,
+      type: REL_TYPE_IMAGE,
+      target: `media/image${n}.${imageType.ext}`,
+      targetMode: "",
+      resolvedTarget: mediaPath,
+    });
+
+    const page = this.getPageSetup();
+    const maxW = Math.max(120, page.widthPx - page.marginLeftPx - page.marginRightPx);
+    const maxH = Math.max(120, page.heightPx - page.marginTopPx - page.marginBottomPx);
+    let w = Number.isFinite(Number(widthPx)) && Number(widthPx) > 0 ? Number(widthPx) : 400;
+    let h = Number.isFinite(Number(heightPx)) && Number(heightPx) > 0 ? Number(heightPx) : w * 0.75;
+    const factor = Math.min(1, maxW / w, maxH / h);
+    w = Math.max(24, Math.round(w * factor));
+    h = Math.max(24, Math.round(h * factor));
+    const cx = Math.round(w * 9525);
+    const cy = Math.round(h * 9525);
+    let maxId = 0;
+    for (const node of descendants(doc.documentElement, "docPr")) {
+      const id = Number(attr(node, "id"));
+      if (Number.isFinite(id) && id > maxId) maxId = id;
+    }
+    const docPrId = maxId + 1;
+    const pictureName = String(name || `Image ${docPrId}`);
+
+    const drawing = createEl(doc, NS_W, "w:drawing");
+    setXmlnsAttr(drawing, "wp", NS_WP);
+    setXmlnsAttr(drawing, "a", NS_A);
+    setXmlnsAttr(drawing, "pic", NS_PIC);
+    setXmlnsAttr(drawing, "r", NS_R);
+    const inline = createEl(doc, NS_WP, "wp:inline");
+    for (const [k, v] of [["distT", "0"], ["distB", "0"], ["distL", "0"], ["distR", "0"]]) inline.setAttribute(k, v);
+    const extent = createEl(doc, NS_WP, "wp:extent");
+    extent.setAttribute("cx", String(cx));
+    extent.setAttribute("cy", String(cy));
+    inline.appendChild(extent);
+    const effectExtent = createEl(doc, NS_WP, "wp:effectExtent");
+    for (const k of ["l", "t", "r", "b"]) effectExtent.setAttribute(k, "0");
+    inline.appendChild(effectExtent);
+    const docPr = createEl(doc, NS_WP, "wp:docPr");
+    docPr.setAttribute("id", String(docPrId));
+    docPr.setAttribute("name", pictureName);
+    inline.appendChild(docPr);
+    const cNvGraphicFramePr = createEl(doc, NS_WP, "wp:cNvGraphicFramePr");
+    const locks = createEl(doc, NS_A, "a:graphicFrameLocks");
+    locks.setAttribute("noChangeAspect", "1");
+    cNvGraphicFramePr.appendChild(locks);
+    inline.appendChild(cNvGraphicFramePr);
+
+    const graphic = createEl(doc, NS_A, "a:graphic");
+    const graphicData = createEl(doc, NS_A, "a:graphicData");
+    graphicData.setAttribute("uri", NS_PIC);
+    const pic = createEl(doc, NS_PIC, "pic:pic");
+    const nvPicPr = createEl(doc, NS_PIC, "pic:nvPicPr");
+    const cNvPr = createEl(doc, NS_PIC, "pic:cNvPr");
+    cNvPr.setAttribute("id", String(docPrId));
+    cNvPr.setAttribute("name", pictureName);
+    nvPicPr.appendChild(cNvPr);
+    nvPicPr.appendChild(createEl(doc, NS_PIC, "pic:cNvPicPr"));
+    pic.appendChild(nvPicPr);
+
+    const blipFill = createEl(doc, NS_PIC, "pic:blipFill");
+    const blip = createEl(doc, NS_A, "a:blip");
+    if (typeof blip.setAttributeNS === "function") blip.setAttributeNS(NS_R, "r:embed", rId);
+    else blip.setAttribute("r:embed", rId);
+    blipFill.appendChild(blip);
+    const stretch = createEl(doc, NS_A, "a:stretch");
+    stretch.appendChild(createEl(doc, NS_A, "a:fillRect"));
+    blipFill.appendChild(stretch);
+    pic.appendChild(blipFill);
+
+    const spPr = createEl(doc, NS_PIC, "pic:spPr");
+    const xfrm = createEl(doc, NS_A, "a:xfrm");
+    const off = createEl(doc, NS_A, "a:off");
+    off.setAttribute("x", "0");
+    off.setAttribute("y", "0");
+    const ext = createEl(doc, NS_A, "a:ext");
+    ext.setAttribute("cx", String(cx));
+    ext.setAttribute("cy", String(cy));
+    xfrm.appendChild(off);
+    xfrm.appendChild(ext);
+    spPr.appendChild(xfrm);
+    const prstGeom = createEl(doc, NS_A, "a:prstGeom");
+    prstGeom.setAttribute("prst", "rect");
+    prstGeom.appendChild(createEl(doc, NS_A, "a:avLst"));
+    spPr.appendChild(prstGeom);
+    pic.appendChild(spPr);
+    graphicData.appendChild(pic);
+    graphic.appendChild(graphicData);
+    inline.appendChild(graphic);
+    drawing.appendChild(inline);
+
+    const r = createEl(doc, NS_W, "w:r");
+    r.appendChild(drawing);
+    const p = createEl(doc, NS_W, "w:p");
+    p.appendChild(r);
+    const blocks = this._getBlockNodes();
+    const refNode = blocks[afterBlockIndex];
+    const sectPr = child(body, "sectPr");
+    if (refNode && refNode.nextSibling) body.insertBefore(p, refNode.nextSibling);
+    else if (sectPr) body.insertBefore(p, sectPr);
+    else body.appendChild(p);
+    this.dirtyParts.add("word/document.xml");
+    return this._getBlockNodes().indexOf(p);
+  }
+
+  mergeTableCellRight(blockIndex, rowIndex, colIndex) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!doc || !tbl || localName(tbl) !== "tbl") return false;
+    const tr = children(tbl, "tr")[rowIndex];
+    if (!tr) return false;
+    const cells = getRowCellsWithGrid(tr);
+    const left = cells.find((cell) => cell.cellIndex === colIndex);
+    const right = cells.find((cell) => cell.cellIndex === colIndex + 1);
+    if (!left || !right) return false;
+    if (left.vMerge || right.vMerge || left.vMergeContinue || right.vMergeContinue) return false;
+    const nextGridSpan = left.gridSpan + right.gridSpan;
+    if (nextGridSpan > 1) {
+      const tcPr = ensureTcPr(left.tc, doc);
+      const gridSpanEl = ensureOrderedWChild(doc, tcPr, "gridSpan", TCPR_ORDER);
+      gridSpanEl.setAttribute("w:val", String(nextGridSpan));
+    }
+    for (const p of children(right.tc, "p")) {
+      if ((p.textContent || "").trim() || descendants(p, "drawing").length > 0) {
+        left.tc.appendChild(p.cloneNode(true));
+      }
+    }
+    tr.removeChild(right.tc);
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  mergeTableCellDown(blockIndex, rowIndex, colIndex) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!doc || !tbl || localName(tbl) !== "tbl") return false;
+    const rows = children(tbl, "tr");
+    const topTr = rows[rowIndex];
+    if (!topTr) return false;
+    const topCells = getRowCellsWithGrid(topTr);
+    const top = topCells[colIndex];
+    if (!top || top.vMergeContinue) return false;
+    let bottomRowIndex = rowIndex + 1;
+    let bottom = null;
+    let bottomTr = null;
+    while (bottomRowIndex < rows.length) {
+      const rowTr = rows[bottomRowIndex];
+      const rowCells = getRowCellsWithGrid(rowTr);
+      const from = top.gridStart;
+      const to = top.gridStart + top.gridSpan;
+      const covering = rowCells.filter((cell) => cell.gridStart >= from && cell.gridStart < to);
+      const coversRange =
+        covering.length > 0 &&
+        covering[0].gridStart === from &&
+        covering[covering.length - 1].gridStart + covering[covering.length - 1].gridSpan === to;
+      if (!coversRange) return false;
+      if (covering.every((cell) => cell.vMergeContinue)) {
+        bottomRowIndex += 1;
+        continue;
+      }
+      if (covering.some((cell) => cell.vMergeContinue || cell.vMergeRestart)) return false;
+      if (covering.length > 1) {
+        const first = covering[0];
+        for (const extra of covering.slice(1)) {
+          for (const p of children(extra.tc, "p")) {
+            if ((p.textContent || "").trim() || descendants(p, "drawing").length > 0) {
+              first.tc.appendChild(p.cloneNode(true));
+            }
+          }
+          rowTr.removeChild(extra.tc);
+        }
+        const tcPr = ensureTcPr(first.tc, doc);
+        const gridSpanEl = ensureOrderedWChild(doc, tcPr, "gridSpan", TCPR_ORDER);
+        gridSpanEl.setAttribute("w:val", String(top.gridSpan));
+      }
+      bottom = covering[0];
+      bottomTr = rowTr;
+      break;
+    }
+    if (!bottom || !bottomTr) return false;
+    for (const p of children(bottom.tc, "p")) {
+      if ((p.textContent || "").trim() || descendants(p, "drawing").length > 0) {
+        top.tc.appendChild(p.cloneNode(true));
+      }
+    }
+    const bottomPs = children(bottom.tc, "p");
+    if (bottomPs.length) {
+      for (let i = 1; i < bottomPs.length; i++) bottom.tc.removeChild(bottomPs[i]);
+      applyTextToWordParagraph(doc, bottomPs[0], "");
+    } else {
+      const p = createEl(doc, NS_W, "w:p");
+      bottom.tc.appendChild(p);
+    }
+    setVmerge(doc, top.tc, "restart");
+    setVmerge(doc, bottom.tc, "continue");
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  splitTableCell(blockIndex, rowIndex, colIndex) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!doc || !tbl || localName(tbl) !== "tbl") return false;
+    const rows = children(tbl, "tr");
+    const topTr = rows[rowIndex];
+    if (!topTr) return false;
+    const topInfo = getRowCellsWithGrid(topTr)[colIndex];
+    if (!topInfo || topInfo.vMergeContinue) return false;
+    const gridSpan = topInfo.gridSpan;
+    const chain = [{ tr: topTr, info: topInfo }];
+    for (let r = rowIndex + 1; r < rows.length; r++) {
+      const nextInfo = getRowCellsWithGrid(rows[r]).find((cell) => cell.gridStart === topInfo.gridStart);
+      if (!nextInfo || !nextInfo.vMergeContinue) break;
+      chain.push({ tr: rows[r], info: nextInfo });
+    }
+    if (gridSpan <= 1 && chain.length <= 1) return false;
+
+    if (gridSpan <= 1) {
+      for (const { info } of chain) setVmerge(doc, info.tc, "");
+      this.dirtyParts.add("word/document.xml");
+      return true;
+    }
+
+    for (let chainIdx = 0; chainIdx < chain.length; chainIdx++) {
+      const { tr: trEl, info } = chain[chainIdx];
+      const baseTc = info.tc;
+      const keepContent = chainIdx === 0;
+      const baseTcPr = child(baseTc, "tcPr");
+      if (baseTcPr) removeChildren(baseTcPr, ["gridSpan", "vMerge"]);
+      if (keepContent) {
+        const ref = baseTc.nextSibling;
+        for (let i = 1; i < gridSpan; i++) {
+          const empty = makeEmptyCellLike(doc, baseTc);
+          if (ref) trEl.insertBefore(empty, ref);
+          else trEl.appendChild(empty);
+        }
+      } else {
+        for (let i = 0; i < gridSpan; i++) {
+          const empty = makeEmptyCellLike(doc, baseTc);
+          trEl.insertBefore(empty, baseTc);
+        }
+        trEl.removeChild(baseTc);
+      }
+    }
     this.dirtyParts.add("word/document.xml");
     return true;
   }

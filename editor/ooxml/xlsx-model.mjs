@@ -67,6 +67,257 @@ export function formatCellRef(row0, col0) {
   return `${colIndexToLetters(col0)}${row0 + 1}`;
 }
 
+const WORKSHEET_ORDER = [
+  "sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData",
+  "sheetCalcPr", "sheetProtection", "protectedRanges", "scenarios", "autoFilter",
+  "sortState", "dataConsolidate", "customSheetViews", "mergeCells", "phoneticPr",
+  "conditionalFormatting", "dataValidations", "hyperlinks", "printOptions",
+  "pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks",
+  "customProperties", "cellWatches", "ignoredErrors", "smartTags", "drawing",
+  "legacyDrawing", "legacyDrawingHF", "picture", "oleObjects", "controls",
+  "webPublishItems", "tableParts", "extLst",
+];
+
+function ensureWorksheetChild(doc, root, tag) {
+  const existing = child(root, tag);
+  if (existing) return existing;
+  const el = createEl(doc, NS_SS, tag);
+  const targetOrder = WORKSHEET_ORDER.indexOf(tag);
+  for (const ch of children(root)) {
+    const chOrder = WORKSHEET_ORDER.indexOf(localName(ch));
+    if (chOrder >= 0 && chOrder > targetOrder) {
+      root.insertBefore(el, ch);
+      return el;
+    }
+  }
+  root.appendChild(el);
+  return el;
+}
+
+export function parseRangeRef(ref) {
+  const parts = String(ref || "").trim().split(":");
+  if (!parts[0] || parts.length > 2) return null;
+  const a = parseCellRef(parts[0]);
+  const b = parts[1] ? parseCellRef(parts[1]) : a;
+  if (!a || !b) return null;
+  return {
+    r0: Math.min(a.row, b.row),
+    c0: Math.min(a.col, b.col),
+    r1: Math.max(a.row, b.row),
+    c1: Math.max(a.col, b.col),
+  };
+}
+
+function formatRangeRef(r0, c0, r1, c1) {
+  return `${formatCellRef(r0, c0)}:${formatCellRef(r1, c1)}`;
+}
+
+function parseCellTokenAt(src, pos) {
+  const m = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)/.exec(src.slice(pos));
+  if (!m) return null;
+  const end = pos + m[0].length;
+  const next = src[end] || "";
+  if (next && /[A-Za-z0-9_.$]/.test(next)) return null;
+  if (next === "(") return null;
+  const col = colLettersToIndex(m[2]);
+  const row = Number(m[4]) - 1;
+  if (col < 0 || col >= 16384 || row < 0 || row >= 1048576) return null;
+  return {
+    colAbs: m[1],
+    col,
+    rowAbs: m[3],
+    row,
+    end,
+    raw: m[0],
+  };
+}
+
+function parseSheetPrefixAt(src, pos) {
+  if (src[pos] === "'") {
+    let i = pos + 1;
+    let name = "";
+    while (i < src.length) {
+      if (src[i] === "'") {
+        if (src[i + 1] === "'") {
+          name += "'";
+          i += 2;
+          continue;
+        }
+        if (src[i + 1] === "!") {
+          return { sheetName: name, end: i + 2, raw: src.slice(pos, i + 2) };
+        }
+        return null;
+      }
+      name += src[i++];
+    }
+    return null;
+  }
+  const m = /^([A-Za-z_][A-Za-z0-9_.]*)!/.exec(src.slice(pos));
+  if (!m) return null;
+  return { sheetName: m[1], end: pos + m[0].length, raw: m[0] };
+}
+
+function formatCellToken(token) {
+  return `${token.colAbs}${colIndexToLetters(token.col)}${token.rowAbs}${token.row + 1}`;
+}
+
+function adjustCellTokens(first, second, operation, index0) {
+  const axis = operation.endsWith("row") ? "row" : "col";
+  const inserting = operation.startsWith("insert");
+  const a = { ...first };
+  const b = second ? { ...second } : null;
+
+  if (!b) {
+    if (inserting) {
+      if (a[axis] >= index0) a[axis] += 1;
+    } else if (a[axis] === index0) {
+      return null;
+    } else if (a[axis] > index0) {
+      a[axis] -= 1;
+    }
+    return [a, null];
+  }
+
+  const aLow = a[axis] <= b[axis];
+  let low = aLow ? a[axis] : b[axis];
+  let high = aLow ? b[axis] : a[axis];
+  if (inserting) {
+    if (low >= index0) low += 1;
+    if (high >= index0) high += 1;
+  } else if (high < index0) {
+    // Entire range is above/left of the deleted line.
+  } else if (low > index0) {
+    low -= 1;
+    high -= 1;
+  } else if (low === high) {
+    return null;
+  } else {
+    // Delete inside/at the edge of the range: range contracts by one line.
+    high -= 1;
+  }
+  if (aLow) {
+    a[axis] = low;
+    b[axis] = high;
+  } else {
+    b[axis] = low;
+    a[axis] = high;
+  }
+  return [a, b];
+}
+
+/**
+ * Rewrite A1-style references and ranges for row/column insertion/deletion.
+ * String literals, quoted sheet names and function names are preserved.
+ */
+export function transformFormulaReferences(
+  formula,
+  { operation, index = 0, formulaSheetName = "", targetSheetName = formulaSheetName } = {},
+) {
+  const src = String(formula || "");
+  if (!src || !["insert-row", "delete-row", "insert-col", "delete-col"].includes(operation)) {
+    return src;
+  }
+  const target = String(targetSheetName || "").toLowerCase();
+  const ownSheet = String(formulaSheetName || "").toLowerCase();
+  const isTargetSheet = (name) => (name === null ? ownSheet : String(name).toLowerCase()) === target;
+  let out = "";
+  let i = 0;
+
+  const tryRefSequence = (pos) => {
+    const prev = pos > 0 ? src[pos - 1] : "";
+    if (pos > 0 && /[A-Za-z0-9_$]/.test(prev)) return null;
+    const prefix = parseSheetPrefixAt(src, pos);
+    let refPos = pos;
+    if (prefix) refPos = prefix.end;
+    const first = parseCellTokenAt(src, refPos);
+    if (!first) return null;
+    const firstPrefixRaw = prefix ? prefix.raw : "";
+    const firstSheet = prefix ? prefix.sheetName : null;
+    let end = first.end;
+    let second = null;
+    let secondPrefix = null;
+    let secondPrefixRaw = "";
+    if (src[end] === ":") {
+      const afterColon = end + 1;
+      const nextPrefix = parseSheetPrefixAt(src, afterColon);
+      const nextPos = nextPrefix ? nextPrefix.end : afterColon;
+      const candidate = parseCellTokenAt(src, nextPos);
+      if (candidate) {
+        second = candidate;
+        secondPrefix = nextPrefix || null;
+        secondPrefixRaw = nextPrefix ? nextPrefix.raw : "";
+        end = candidate.end;
+      }
+    }
+    const secondSheet = second ? (secondPrefix ? secondPrefix.sheetName : firstSheet) : null;
+    const effectiveFirst = isTargetSheet(firstSheet);
+    const effectiveSecond = second ? isTargetSheet(secondSheet) : true;
+    if (!effectiveFirst || !effectiveSecond) {
+      return { raw: src.slice(pos, end), end };
+    }
+    const adjusted = adjustCellTokens(first, second, operation, index);
+    if (!adjusted) return { raw: "#REF!", end };
+    const [a, b] = adjusted;
+    if (!b) return { raw: `${firstPrefixRaw}${formatCellToken(a)}`, end };
+    return {
+      raw: `${firstPrefixRaw}${formatCellToken(a)}:${secondPrefixRaw}${formatCellToken(b)}`,
+      end,
+    };
+  };
+
+  while (i < src.length) {
+    if (src[i] === '"') {
+      out += src[i++];
+      while (i < src.length) {
+        out += src[i];
+        if (src[i] === '"') {
+          if (src[i + 1] === '"') {
+            out += src[++i];
+            i++;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    const seq = tryRefSequence(i);
+    if (seq) {
+      out += seq.raw;
+      i = seq.end;
+      continue;
+    }
+    out += src[i++];
+  }
+  return out;
+}
+
+function sortableCellValue(cell) {
+  if (!cell || (cell.raw === "" && cell.display === "")) return { kind: "empty", value: 0 };
+  const display = String(cell.display ?? "");
+  const raw = String(cell.raw ?? "");
+  const numericSource = /^-?\d+(\.\d+)?$/.test(raw.trim()) ? raw.trim() : display.trim();
+  const num = Number(numericSource.replace(/,/g, ""));
+  if (Number.isFinite(num) && numericSource !== "") return { kind: "number", value: num };
+  return { kind: "text", value: display.toLowerCase() };
+}
+
+export function compareXlsxSortValues(a, b, direction = "asc") {
+  const dir = direction === "desc" ? -1 : 1;
+  if (a.kind === "empty" || b.kind === "empty") {
+    if (a.kind === "empty" && b.kind === "empty") return 0;
+    return a.kind === "empty" ? 1 : -1;
+  }
+  let cmp = 0;
+  if (a.kind === "number" && b.kind === "number") cmp = a.value - b.value;
+  else if (a.kind === "number") cmp = -1;
+  else if (b.kind === "number") cmp = 1;
+  else cmp = String(a.value).localeCompare(String(b.value), undefined, { numeric: true, sensitivity: "base" });
+  return cmp * dir;
+}
+
 function parseRgbHex(raw) {
   if (!raw) return null;
   const clean = String(raw).replace(/^#/, "").trim();
@@ -448,8 +699,24 @@ export class XlsxWorkbook {
     const cells = new Map(); // key `${r},${c}` -> { row, col, ref, display, raw, formula, style }
     const colWidthsPx = new Map();
     const rowHeightsPx = new Map();
+    const rowHidden = new Set();
+    let freezeRows = 0;
+    let freezeCols = 0;
     let maxRow = 0;
     let maxCol = 0;
+
+    const sheetViews = child(root, "sheetViews");
+    if (sheetViews) {
+      for (const view of children(sheetViews, "sheetView")) {
+        const pane = child(view, "pane");
+        const state = attr(pane, "state");
+        if (pane && (state === "frozen" || state === "frozenSplit")) {
+          freezeRows = Math.max(0, Math.floor(numAttr(pane, "ySplit", 0) || 0));
+          freezeCols = Math.max(0, Math.floor(numAttr(pane, "xSplit", 0) || 0));
+          break;
+        }
+      }
+    }
 
     const colsEl = child(root, "cols");
     if (colsEl) {
@@ -467,6 +734,10 @@ export class XlsxWorkbook {
     if (sheetData) {
       for (const rowEl of children(sheetData, "row")) {
         const r1 = numAttr(rowEl, "r", null);
+        const hiddenAttr = attr(rowEl, "hidden");
+        if (r1 !== null && (hiddenAttr === "1" || hiddenAttr === "true")) {
+          rowHidden.add(r1 - 1);
+        }
         const htPt = numAttr(rowEl, "ht", null);
         if (r1 !== null && htPt !== null && htPt > 0) {
           rowHeightsPx.set(r1 - 1, Math.max(18, Math.round(htPt * (96 / 72))));
@@ -572,6 +843,26 @@ export class XlsxWorkbook {
       }
     }
 
+    let autoFilter = null;
+    const autoFilterEl = child(root, "autoFilter");
+    if (autoFilterEl) {
+      const range = parseRangeRef(attr(autoFilterEl, "ref"));
+      if (range) {
+        const criteria = new Map();
+        for (const fc of children(autoFilterEl, "filterColumn")) {
+          const colId = numAttr(fc, "colId", null);
+          const filtersEl = child(fc, "filters");
+          if (colId === null || colId < 0 || !filtersEl) continue;
+          const values = new Set();
+          for (const f of children(filtersEl, "filter")) values.add(attr(f, "val") ?? "");
+          if (values.size) criteria.set(range.c0 + colId, values);
+        }
+        autoFilter = { ...range, filters: criteria };
+        if (range.r1 > maxRow) maxRow = range.r1;
+        if (range.c1 > maxCol) maxCol = range.c1;
+      }
+    }
+
     return {
       index: sheetIndex,
       name: meta.name,
@@ -580,8 +871,12 @@ export class XlsxWorkbook {
       colCount: Math.max(10, maxCol + 4),
       colWidthsPx,
       rowHeightsPx,
+      rowHidden,
+      freezeRows,
+      freezeCols,
       cells,
       merges,
+      autoFilter,
     };
   }
 
@@ -961,6 +1256,167 @@ export class XlsxWorkbook {
     return true;
   }
 
+  setFreeze(sheetIndex, freezeRows, freezeCols) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const root = doc?.documentElement;
+    if (!doc || !root) return false;
+    const rows = Math.max(0, Math.min(1048575, Math.floor(Number(freezeRows) || 0)));
+    const cols = Math.max(0, Math.min(16383, Math.floor(Number(freezeCols) || 0)));
+    const sheetViews = ensureWorksheetChild(doc, root, "sheetViews");
+    let sheetView = child(sheetViews, "sheetView");
+    if (!sheetView) {
+      sheetView = createEl(doc, NS_SS, "sheetView");
+      sheetView.setAttribute("workbookViewId", "0");
+      sheetViews.appendChild(sheetView);
+    }
+    for (const oldSelection of children(sheetView, "selection")) sheetView.removeChild(oldSelection);
+    const existingPane = child(sheetView, "pane");
+    if (existingPane) sheetView.removeChild(existingPane);
+    if (rows > 0 || cols > 0) {
+      const pane = createEl(doc, NS_SS, "pane");
+      if (cols > 0) pane.setAttribute("xSplit", String(cols));
+      if (rows > 0) pane.setAttribute("ySplit", String(rows));
+      pane.setAttribute("topLeftCell", formatCellRef(rows, cols));
+      pane.setAttribute(
+        "activePane",
+        rows > 0 && cols > 0 ? "bottomRight" : rows > 0 ? "bottomLeft" : "topRight",
+      );
+      pane.setAttribute("state", "frozen");
+      sheetView.insertBefore(pane, sheetView.firstChild);
+    }
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  _adjustFormulasForStructuralChange(operation, targetSheetIndex, index0) {
+    const targetMeta = this.sheets[targetSheetIndex];
+    if (!targetMeta) return;
+    for (const meta of this.sheets) {
+      const doc = this.xmlDocs.get(meta.path);
+      const sheetData = doc ? child(doc.documentElement, "sheetData") : null;
+      if (!sheetData) continue;
+      let changed = false;
+      for (const rowEl of children(sheetData, "row")) {
+        for (const cEl of children(rowEl, "c")) {
+          const fEl = child(cEl, "f");
+          if (!fEl) continue;
+          const formula = fEl.textContent || "";
+          if (!formula) continue;
+          const next = transformFormulaReferences(formula, {
+            operation,
+            index: index0,
+            formulaSheetName: meta.name,
+            targetSheetName: targetMeta.name,
+          });
+          if (next === formula) continue;
+          fEl.textContent = next;
+          removeChildren(cEl, ["v"]);
+          changed = true;
+        }
+      }
+      if (changed) this.dirtyParts.add(meta.path);
+    }
+  }
+
+  _shiftSheetMerges(sheetDoc, axis, index0, removing) {
+    const mergeCellsEl = child(sheetDoc.documentElement, "mergeCells");
+    if (!mergeCellsEl) return;
+    for (const mc of [...children(mergeCellsEl, "mergeCell")]) {
+      const range = parseRangeRef(attr(mc, "ref"));
+      if (!range) continue;
+      let { r0, c0, r1, c1 } = range;
+      const adjust = (lo, hi) => {
+        if (!removing) {
+          if (hi < index0) return [lo, hi];
+          if (lo >= index0) return [lo + 1, hi + 1];
+          return [lo, hi + 1];
+        }
+        if (hi < index0) return [lo, hi];
+        if (lo > index0) return [lo - 1, hi - 1];
+        if (lo === hi) return null;
+        return [lo, hi - 1];
+      };
+      if (axis === "row") {
+        const next = adjust(r0, r1);
+        if (!next) {
+          mergeCellsEl.removeChild(mc);
+          continue;
+        }
+        [r0, r1] = next;
+      } else {
+        const next = adjust(c0, c1);
+        if (!next) {
+          mergeCellsEl.removeChild(mc);
+          continue;
+        }
+        [c0, c1] = next;
+      }
+      mc.setAttribute("ref", formatRangeRef(r0, c0, r1, c1));
+    }
+    if (children(mergeCellsEl, "mergeCell").length === 0 && mergeCellsEl.parentNode) {
+      mergeCellsEl.parentNode.removeChild(mergeCellsEl);
+    }
+  }
+
+  _shiftSheetAutoFilter(sheetDoc, axis, index0, removing) {
+    const autoEl = child(sheetDoc.documentElement, "autoFilter");
+    if (!autoEl) return;
+    const oldRange = parseRangeRef(attr(autoEl, "ref"));
+    if (!oldRange) {
+      autoEl.parentNode?.removeChild(autoEl);
+      return;
+    }
+    const adjust = (lo, hi) => {
+      if (!removing) {
+        if (hi < index0) return [lo, hi];
+        if (lo >= index0) return [lo + 1, hi + 1];
+        return [lo, hi + 1];
+      }
+      if (hi < index0) return [lo, hi];
+      if (lo > index0) return [lo - 1, hi - 1];
+      if (lo === hi) return null;
+      return [lo, hi - 1];
+    };
+    let { r0, c0, r1, c1 } = oldRange;
+    if (axis === "row") {
+      const next = adjust(r0, r1);
+      if (!next) {
+        autoEl.parentNode?.removeChild(autoEl);
+        return;
+      }
+      [r0, r1] = next;
+    } else {
+      const next = adjust(c0, c1);
+      if (!next) {
+        autoEl.parentNode?.removeChild(autoEl);
+        return;
+      }
+      [c0, c1] = next;
+      const oldC0 = oldRange.c0;
+      for (const fc of [...children(autoEl, "filterColumn")]) {
+        const colId = numAttr(fc, "colId", null);
+        if (colId === null) {
+          autoEl.removeChild(fc);
+          continue;
+        }
+        let absCol = oldC0 + colId;
+        if (!removing) {
+          if (absCol >= index0) absCol += 1;
+        } else if (absCol === index0) {
+          autoEl.removeChild(fc);
+          continue;
+        } else if (absCol > index0) {
+          absCol -= 1;
+        }
+        if (absCol < c0 || absCol > c1) autoEl.removeChild(fc);
+        else fc.setAttribute("colId", String(absCol - c0));
+      }
+    }
+    autoEl.setAttribute("ref", formatRangeRef(r0, c0, r1, c1));
+  }
+
   insertRow(sheetIndex, atRow0) {
     const meta = this.sheets[sheetIndex];
     if (!meta || atRow0 < 0) return false;
@@ -979,6 +1435,9 @@ export class XlsxWorkbook {
         }
       }
     }
+    this._shiftSheetMerges(doc, "row", atRow0, false);
+    this._shiftSheetAutoFilter(doc, "row", atRow0, false);
+    this._adjustFormulasForStructuralChange("insert-row", sheetIndex, atRow0);
     this.dirtyParts.add(meta.path);
     return true;
   }
@@ -1003,6 +1462,9 @@ export class XlsxWorkbook {
         }
       }
     }
+    this._shiftSheetMerges(doc, "row", atRow0, true);
+    this._shiftSheetAutoFilter(doc, "row", atRow0, true);
+    this._adjustFormulasForStructuralChange("delete-row", sheetIndex, atRow0);
     this.dirtyParts.add(meta.path);
     return true;
   }
@@ -1036,49 +1498,7 @@ export class XlsxWorkbook {
     if (children(colsEl, "col").length === 0 && colsEl.parentNode) colsEl.parentNode.removeChild(colsEl);
   }
 
-  _shiftSheetMerges(sheetDoc, col0, removing) {
-    const mergeCellsEl = child(sheetDoc.documentElement, "mergeCells");
-    if (!mergeCellsEl) return;
-    for (const mc of [...children(mergeCellsEl, "mergeCell")]) {
-      const ref = attr(mc, "ref") || "";
-      const [aStr, bStr] = ref.split(":");
-      const a = parseCellRef(aStr);
-      const b = parseCellRef(bStr);
-      if (!a || !b) continue;
-      const r0 = Math.min(a.row, b.row);
-      const r1 = Math.max(a.row, b.row);
-      let c0 = Math.min(a.col, b.col);
-      let c1 = Math.max(a.col, b.col);
-      let remove = false;
-      if (!removing) {
-        if (c1 < col0) {
-          // left of insertion target
-        } else if (c0 >= col0) {
-          c0 += 1;
-          c1 += 1;
-        } else {
-          c1 += 1;
-        }
-      } else if (c1 < col0) {
-        // left of deleted column
-      } else if (c0 > col0) {
-        c0 -= 1;
-        c1 -= 1;
-      } else if (c0 === c1) {
-        remove = true;
-      } else {
-        c1 -= 1;
-      }
-      if (remove) {
-        mergeCellsEl.removeChild(mc);
-      } else {
-        mc.setAttribute("ref", `${formatCellRef(r0, c0)}:${formatCellRef(r1, c1)}`);
-      }
-    }
-    if (children(mergeCellsEl, "mergeCell").length === 0 && mergeCellsEl.parentNode) {
-      mergeCellsEl.parentNode.removeChild(mergeCellsEl);
-    }
-  }
+
 
   insertColumn(sheetIndex, atCol0) {
     const meta = this.sheets[sheetIndex];
@@ -1096,7 +1516,9 @@ export class XlsxWorkbook {
       }
     }
     this._shiftSheetCols(doc, atCol0, false);
-    this._shiftSheetMerges(doc, atCol0, false);
+    this._shiftSheetMerges(doc, "col", atCol0, false);
+    this._shiftSheetAutoFilter(doc, "col", atCol0, false);
+    this._adjustFormulasForStructuralChange("insert-col", sheetIndex, atCol0);
     this.dirtyParts.add(meta.path);
     return true;
   }
@@ -1117,8 +1539,179 @@ export class XlsxWorkbook {
       }
     }
     this._shiftSheetCols(doc, atCol0, true);
-    this._shiftSheetMerges(doc, atCol0, true);
+    this._shiftSheetMerges(doc, "col", atCol0, true);
+    this._shiftSheetAutoFilter(doc, "col", atCol0, true);
+    this._adjustFormulasForStructuralChange("delete-col", sheetIndex, atCol0);
     this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  _clearFilterHiddenRows(doc, range) {
+    const sheetData = child(doc.documentElement, "sheetData");
+    if (!sheetData || !range) return;
+    for (const rowEl of children(sheetData, "row")) {
+      const rn = numAttr(rowEl, "r", null);
+      if (rn !== null && rn - 1 >= range.r0 + 1 && rn - 1 <= range.r1) {
+        rowEl.removeAttribute("hidden");
+      }
+    }
+  }
+
+  setAutoFilter(sheetIndex, range) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || !range) return false;
+    const r0 = Math.min(range.r0, range.r1);
+    const r1 = Math.max(range.r0, range.r1);
+    const c0 = Math.min(range.c0, range.c1);
+    const c1 = Math.max(range.c0, range.c1);
+    if (r0 < 0 || c0 < 0 || r1 < r0 || c1 < c0) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const root = doc?.documentElement;
+    if (!doc || !root) return false;
+    const old = child(root, "autoFilter");
+    if (old) this._clearFilterHiddenRows(doc, parseRangeRef(attr(old, "ref")));
+    const autoEl = ensureWorksheetChild(doc, root, "autoFilter");
+    removeChildren(autoEl, ["filterColumn", "sortState"]);
+    autoEl.setAttribute("ref", formatRangeRef(r0, c0, r1, c1));
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  removeAutoFilter(sheetIndex) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const autoEl = child(doc?.documentElement, "autoFilter");
+    if (!autoEl) return false;
+    this._clearFilterHiddenRows(doc, parseRangeRef(attr(autoEl, "ref")));
+    autoEl.parentNode?.removeChild(autoEl);
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  setAutoFilterCriteria(sheetIndex, col0, values) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const autoEl = child(doc?.documentElement, "autoFilter");
+    const range = parseRangeRef(attr(autoEl, "ref"));
+    if (!doc || !autoEl || !range || col0 < range.c0 || col0 > range.c1) return false;
+    const colId = String(col0 - range.c0);
+    for (const fc of [...children(autoEl, "filterColumn")]) {
+      if (numAttr(fc, "colId", -1) === col0 - range.c0) autoEl.removeChild(fc);
+    }
+    let list = null;
+    if (values !== null && values !== undefined) {
+      list = [...new Set([...values].map((v) => String(v)))].sort((a, b) =>
+        a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+      );
+      if (list.length === 0) return false;
+    }
+    if (list) {
+      const fc = createEl(doc, NS_SS, "filterColumn");
+      fc.setAttribute("colId", colId);
+      const filters = createEl(doc, NS_SS, "filters");
+      filters.setAttribute("count", String(list.length));
+      for (const value of list) {
+        const f = createEl(doc, NS_SS, "filter");
+        f.setAttribute("val", value);
+        filters.appendChild(f);
+      }
+      fc.appendChild(filters);
+      const before = child(autoEl, "sortState") || child(autoEl, "extLst");
+      if (before) autoEl.insertBefore(fc, before);
+      else autoEl.appendChild(fc);
+    }
+    this.dirtyParts.add(meta.path);
+    this._applyAutoFilterVisibility(sheetIndex);
+    return true;
+  }
+
+  _applyAutoFilterVisibility(sheetIndex) {
+    const meta = this.sheets[sheetIndex];
+    const doc = this.xmlDocs.get(meta?.path);
+    const sheetData = child(doc?.documentElement, "sheetData");
+    if (!doc || !sheetData) return;
+    const data = this.getSheetData(sheetIndex);
+    const filter = data?.autoFilter;
+    if (!filter) return;
+    const rowMap = new Map();
+    for (const rowEl of children(sheetData, "row")) {
+      const rn = numAttr(rowEl, "r", null);
+      if (rn !== null) rowMap.set(rn - 1, rowEl);
+    }
+    for (let r = filter.r0 + 1; r <= filter.r1; r++) {
+      let visible = true;
+      for (const [col, values] of filter.filters.entries()) {
+        const cell = data.cells.get(`${r},${col}`);
+        const value = cell?.display ?? "";
+        if (!values.has(value)) {
+          visible = false;
+          break;
+        }
+      }
+      const rowEl = rowMap.get(r);
+      if (!rowEl) continue;
+      if (visible) rowEl.removeAttribute("hidden");
+      else rowEl.setAttribute("hidden", "1");
+    }
+    this.dirtyParts.add(meta.path);
+  }
+
+  sortRows(sheetIndex, { row0, row1, keyCol, direction = "asc" } = {}) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || !Number.isInteger(row0) || !Number.isInteger(row1) || !Number.isInteger(keyCol)) {
+      return false;
+    }
+    if (row0 < 0 || row1 < row0 || keyCol < 0) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    const sheetData = child(doc?.documentElement, "sheetData");
+    if (!doc || !sheetData) return false;
+    const data = this.getSheetData(sheetIndex);
+    if (!data) return false;
+    if (data.merges.some((m) => m.r1 >= row0 && m.r0 <= row1)) return false;
+
+    const rows = children(sheetData, "row");
+    const rowMap = new Map();
+    rows.forEach((rowEl, idx) => {
+      const rn = numAttr(rowEl, "r", idx + 1) || idx + 1;
+      rowMap.set(rn, rowEl);
+    });
+    const entries = [];
+    for (let r = row0; r <= row1; r++) {
+      entries.push({
+        oldRow: r,
+        rowEl: rowMap.get(r + 1) || null,
+        value: sortableCellValue(data.cells.get(`${r},${keyCol}`)),
+      });
+    }
+    entries.sort((a, b) => {
+      const cmp = compareXlsxSortValues(a.value, b.value, direction);
+      return cmp !== 0 ? cmp : a.oldRow - b.oldRow;
+    });
+    for (let r = row0; r <= row1; r++) {
+      const rowEl = rowMap.get(r + 1);
+      if (rowEl) sheetData.removeChild(rowEl);
+    }
+    const anchor =
+      children(sheetData, "row").find((rowEl) => (numAttr(rowEl, "r", 0) || 0) > row1 + 1) || null;
+    entries.forEach((entry, offset) => {
+      const rowEl = entry.rowEl;
+      if (!rowEl) return;
+      const newRow0 = row0 + offset;
+      rowEl.setAttribute("r", String(newRow0 + 1));
+      let fallbackCol = 0;
+      for (const cEl of children(rowEl, "c")) {
+        const parsed = parseCellRef(attr(cEl, "r"));
+        const col = parsed ? parsed.col : fallbackCol;
+        fallbackCol = col + 1;
+        cEl.setAttribute("r", formatCellRef(newRow0, col));
+      }
+      if (anchor) sheetData.insertBefore(rowEl, anchor);
+      else sheetData.appendChild(rowEl);
+    });
+    this.dirtyParts.add(meta.path);
+    if (data.autoFilter) this._applyAutoFilterVisibility(sheetIndex);
     return true;
   }
 

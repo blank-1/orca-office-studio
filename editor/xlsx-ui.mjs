@@ -87,6 +87,79 @@ export function parseClipboardTable(text) {
   return rows;
 }
 
+export function computeCurrentRegion(data, row, col) {
+  if (!data?.cells) return { r0: row, c0: col, r1: row, c1: col };
+  const hasValue = (r, c) => {
+    const cell = data.cells.get(`${r},${c}`);
+    return Boolean(cell && (cell.raw !== "" || cell.display !== ""));
+  };
+  let r0 = row;
+  let r1 = row;
+  let c0 = col;
+  let c1 = col;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    while (r0 > 0) {
+      let found = false;
+      for (let c = c0; c <= c1; c++) {
+        if (hasValue(r0 - 1, c)) { found = true; break; }
+      }
+      if (!found) break;
+      r0--;
+      changed = true;
+    }
+    while (r1 < data.rowCount - 1) {
+      let found = false;
+      for (let c = c0; c <= c1; c++) {
+        if (hasValue(r1 + 1, c)) { found = true; break; }
+      }
+      if (!found) break;
+      r1++;
+      changed = true;
+    }
+    while (c0 > 0) {
+      let found = false;
+      for (let r = r0; r <= r1; r++) {
+        if (hasValue(r, c0 - 1)) { found = true; break; }
+      }
+      if (!found) break;
+      c0--;
+      changed = true;
+    }
+    while (c1 < data.colCount - 1) {
+      let found = false;
+      for (let r = r0; r <= r1; r++) {
+        if (hasValue(r, c1 + 1)) { found = true; break; }
+      }
+      if (!found) break;
+      c1++;
+      changed = true;
+    }
+  }
+  return { r0, c0, r1, c1 };
+}
+
+function cellLooksNumeric(cell) {
+  if (!cell || (cell.raw === "" && cell.display === "")) return false;
+  const raw = String(cell.raw ?? "").trim();
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return true;
+  const display = String(cell.display ?? "").trim();
+  return display !== "" && /^-?\d+(\.\d+)?%?$/.test(display);
+}
+
+export function detectHeaderRow(data, range) {
+  if (!data?.cells || range.r1 <= range.r0) return false;
+  let hasText = false;
+  for (let c = range.c0; c <= range.c1; c++) {
+    const cell = data.cells.get(`${range.r0},${c}`);
+    if (!cell || (cell.raw === "" && cell.display === "")) continue;
+    if (cellLooksNumeric(cell)) return false;
+    hasText = true;
+  }
+  return hasText;
+}
+
 export async function mountXlsxEditor(container, { bytes, fileType, readOnly, initialSheetIndex = 0, onDirty, onSaveRequest }) {
   const wb = await XlsxWorkbook.load(bytes);
 
@@ -114,6 +187,14 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           <button data-act="col-add" class="btn btn-icon icon-btn" title="插入列">${ICONS.insertCol}</button>
           <button data-act="col-del" class="btn btn-icon icon-btn btn-danger" title="删除列">${ICONS.deleteCol}</button>
           <button data-act="clear-cell" class="btn btn-icon icon-btn" title="清空单元格 (Delete)">${ICONS.clear}</button>
+        </div>
+        <div class="divider"></div>
+        <div class="toolbar-group">
+          <button data-act="sort-asc" class="btn btn-icon icon-btn" title="按当前列升序排序">${ICONS.sortAsc}</button>
+          <button data-act="sort-desc" class="btn btn-icon icon-btn" title="按当前列降序排序">${ICONS.sortDesc}</button>
+          <button data-act="filter" class="btn btn-icon icon-btn" title="筛选 / 取消筛选">${ICONS.filter}</button>
+          <button data-act="freeze-pane" class="btn btn-icon icon-btn" title="冻结至当前单元格">${ICONS.freezePanes}</button>
+          <button data-act="unfreeze-pane" class="btn btn-icon icon-btn" title="取消冻结窗格" disabled>${ICONS.unfreezePanes}</button>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
@@ -208,6 +289,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     clipboard: null,
     dragSelection: null,
     clipboardTimer: null,
+    filterPopup: null,
   };
 
   function setSaveState(kind, label) {
@@ -574,7 +656,255 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     );
   }
 
+  function closeFilterPopup() {
+    if (!st.filterPopup) return;
+    const popup = st.filterPopup;
+    st.filterPopup = null;
+    document.removeEventListener("pointerdown", popup.onDocPointerDown, true);
+    document.removeEventListener("keydown", popup.onDocKeyDown, true);
+    popup.el.remove();
+  }
+
+  function resolveDataRange(data) {
+    const auto = data.autoFilter;
+    if (
+      auto &&
+      st.selRow >= auto.r0 &&
+      st.selRow <= auto.r1 &&
+      st.selCol >= auto.c0 &&
+      st.selCol <= auto.c1
+    ) {
+      return { r0: auto.r0, c0: auto.c0, r1: auto.r1, c1: auto.c1 };
+    }
+    const bounds = selectionBounds(data);
+    if (bounds.r0 !== bounds.r1 || bounds.c0 !== bounds.c1) return bounds;
+    return computeCurrentRegion(data, st.selRow, st.selCol);
+  }
+
+  function applyFreezeAtSelection() {
+    if (readOnly) return;
+    if (st.selRow === 0 && st.selCol === 0) {
+      showClipboardStatus(
+        "请先选择要冻结行/列下方的单元格",
+        "Select a cell below/right of the rows and columns to freeze",
+      );
+      return;
+    }
+    if (mutate(() => wb.setFreeze(st.sheetIndex, st.selRow, st.selCol))) {
+      showClipboardStatus(
+        `已冻结上方 ${st.selRow} 行、左侧 ${st.selCol} 列`,
+        `Frozen ${st.selRow} row(s) and ${st.selCol} column(s)`,
+      );
+    }
+  }
+
+  function clearFreezePanes() {
+    if (readOnly) return;
+    if (mutate(() => wb.setFreeze(st.sheetIndex, 0, 0))) {
+      showClipboardStatus("已取消冻结窗格", "Freeze panes cleared");
+    }
+  }
+
+  function sortBySelection(direction) {
+    if (readOnly) return;
+    commitInlineCell(true);
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const range = resolveDataRange(data);
+    const keyCol = Math.max(range.c0, Math.min(range.c1, st.selCol));
+    const hasHeader = detectHeaderRow(data, range);
+    const dataStart = hasHeader ? range.r0 + 1 : range.r0;
+    if (dataStart >= range.r1) {
+      showClipboardStatus("排序至少需要两行数据", "Sort needs at least two data rows");
+      return;
+    }
+    if (data.merges.some((m) => m.r1 >= dataStart && m.r0 <= range.r1)) {
+      showClipboardStatus(
+        "排序范围不能包含合并单元格",
+        "Sort range cannot contain merged cells",
+      );
+      return;
+    }
+    const ok = mutate(() =>
+      wb.sortRows(st.sheetIndex, {
+        row0: dataStart,
+        row1: range.r1,
+        keyCol,
+        direction,
+      }),
+    );
+    if (ok) {
+      showClipboardStatus(
+        direction === "desc"
+          ? `已按 ${colIndexToLetters(keyCol)} 列降序排序`
+          : `已按 ${colIndexToLetters(keyCol)} 列升序排序`,
+        `Sorted ${direction === "desc" ? "descending" : "ascending"} by column ${colIndexToLetters(keyCol)}`,
+      );
+    }
+  }
+
+  function toggleAutoFilter() {
+    if (readOnly) return;
+    commitInlineCell(true);
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    if (data.autoFilter) {
+      if (mutate(() => wb.removeAutoFilter(st.sheetIndex))) {
+        showClipboardStatus("已取消筛选", "Filter removed");
+      }
+      return;
+    }
+    const range = resolveDataRange(data);
+    if (range.r1 <= range.r0) {
+      showClipboardStatus(
+        "筛选需要包含表头和至少一行数据",
+        "Filter needs a header row and at least one data row",
+      );
+      return;
+    }
+    if (mutate(() => wb.setAutoFilter(st.sheetIndex, range))) {
+      showClipboardStatus(
+        `已对 ${formatCellRef(range.r0, range.c0)}:${formatCellRef(range.r1, range.c1)} 启用筛选`,
+        `Filter enabled on ${formatCellRef(range.r0, range.c0)}:${formatCellRef(range.r1, range.c1)}`,
+      );
+    }
+  }
+
+  function openFilterPopup(col, anchorEl) {
+    closeFilterPopup();
+    const data = wb.getSheetData(st.sheetIndex);
+    const filter = data?.autoFilter;
+    if (!filter || col < filter.c0 || col > filter.c1) return;
+    const uniqueValues = new Set();
+    for (let r = filter.r0 + 1; r <= filter.r1; r++) {
+      uniqueValues.add(data.cells.get(`${r},${col}`)?.display ?? "");
+    }
+    const values = [...uniqueValues].sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }),
+    );
+    const activeValues = filter.filters.get(col);
+    const selected = new Set(activeValues ? [...activeValues] : values);
+    const headerText = data.cells.get(`${filter.r0},${col}`)?.display || colIndexToLetters(col);
+
+    const popup = document.createElement("div");
+    popup.className = "xlsx-filter-popup";
+    popup.setAttribute("role", "dialog");
+
+    const title = document.createElement("div");
+    title.className = "xlsx-filter-popup-title";
+    title.textContent = `${t("筛选", "Filter")}: ${headerText}`;
+    popup.appendChild(title);
+
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "xlsx-filter-popup-search";
+    search.placeholder = t("搜索值…", "Search values…");
+    search.setAttribute("aria-label", t("搜索筛选项", "Search filter values"));
+    popup.appendChild(search);
+
+    const actions = document.createElement("div");
+    actions.className = "xlsx-filter-popup-actions";
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "btn";
+    allBtn.textContent = t("全选", "Select all");
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn";
+    clearBtn.textContent = t("清除筛选", "Clear filter");
+    actions.append(allBtn, clearBtn);
+    popup.appendChild(actions);
+
+    const valuesBox = document.createElement("div");
+    valuesBox.className = "xlsx-filter-popup-values";
+    const entries = [];
+    for (const value of values) {
+      const label = document.createElement("label");
+      label.className = "xlsx-filter-value";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = selected.has(value);
+      const text = value === "" ? t("(空白)", "(Blanks)") : value;
+      const span = document.createElement("span");
+      span.textContent = text;
+      label.append(checkbox, span);
+      valuesBox.appendChild(label);
+      entries.push({ value, text, label, checkbox });
+    }
+    popup.appendChild(valuesBox);
+
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      for (const entry of entries) {
+        entry.label.hidden = Boolean(q) && !entry.text.toLowerCase().includes(q);
+      }
+    });
+    allBtn.addEventListener("click", () => {
+      for (const entry of entries) entry.checkbox.checked = true;
+    });
+    clearBtn.addEventListener("click", () => {
+      closeFilterPopup();
+      if (mutate(() => wb.setAutoFilterCriteria(st.sheetIndex, col, null))) {
+        showClipboardStatus("已清除该列筛选", "Column filter cleared");
+      }
+    });
+
+    const footer = document.createElement("div");
+    footer.className = "xlsx-filter-popup-footer";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn";
+    cancel.textContent = t("取消", "Cancel");
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.className = "btn btn-primary";
+    apply.textContent = t("确定", "Apply");
+    cancel.addEventListener("click", closeFilterPopup);
+    apply.addEventListener("click", () => {
+      const chosen = entries.filter((entry) => entry.checkbox.checked).map((entry) => entry.value);
+      if (!chosen.length) {
+        showClipboardStatus("请至少选择一个值", "Select at least one value");
+        return;
+      }
+      const allSelected = chosen.length === values.length;
+      closeFilterPopup();
+      if (mutate(() => wb.setAutoFilterCriteria(st.sheetIndex, col, allSelected ? null : chosen))) {
+        showClipboardStatus(
+          allSelected ? "已清除该列筛选" : "已应用筛选",
+          allSelected ? "Column filter cleared" : "Filter applied",
+        );
+      }
+    });
+    footer.append(cancel, apply);
+    popup.appendChild(footer);
+
+    const onDocPointerDown = (event) => {
+      if (popup.contains(event.target)) return;
+      closeFilterPopup();
+    };
+    const onDocKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeFilterPopup();
+      }
+    };
+    rootEl.appendChild(popup);
+    const rect = anchorEl.getBoundingClientRect();
+    const popupRect = popup.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - popupRect.width - 8));
+    let top = rect.bottom + 4;
+    if (top + popupRect.height > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - popupRect.height - 4);
+    }
+    popup.style.left = `${left}px`;
+    popup.style.top = `${top}px`;
+    st.filterPopup = { el: popup, onDocPointerDown, onDocKeyDown };
+    document.addEventListener("pointerdown", onDocPointerDown, true);
+    document.addEventListener("keydown", onDocKeyDown, true);
+  }
+
   function render() {
+    closeFilterPopup();
     metaEl.textContent =
       wb.sheetCount === 1 ? t("1 个工作表", "1 sheet") : t(`${wb.sheetCount} 个工作表`, `${wb.sheetCount} sheets`);
     qAct("undo").disabled = readOnly || st.undoStack.length === 0;
@@ -588,6 +918,11 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     qAct("col-del").disabled = readOnly;
     qAct("clear-cell").disabled = readOnly;
     qAct("autosum").disabled = readOnly;
+    qAct("sort-asc").disabled = readOnly;
+    qAct("sort-desc").disabled = readOnly;
+    qAct("filter").disabled = readOnly;
+    qAct("freeze-pane").disabled = readOnly;
+    qAct("unfreeze-pane").disabled = true;
     qAct("sheet-add").disabled = readOnly;
     qAct("sheet-rename").disabled = readOnly;
     qAct("sheet-del").disabled = readOnly || wb.sheetCount <= 1;
@@ -620,6 +955,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       gridWrapEl.innerHTML = `<div class="status-view">${t("无法加载工作表。", "Unable to load sheet.")}</div>`;
       return;
     }
+    qAct("filter").classList.toggle("active", Boolean(data.autoFilter));
+    qAct("unfreeze-pane").disabled = readOnly || (!data.freezeRows && !data.freezeCols);
 
     // Build merge lookup
     const mergeMaster = new Map();
@@ -648,12 +985,40 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     htr.appendChild(corner);
     const visibleRows = Math.min(400, data.rowCount);
     const visibleCols = Math.min(60, data.colCount);
+    const freezeRows = Math.min(visibleRows, Math.max(0, data.freezeRows || 0));
+    const freezeCols = Math.min(visibleCols, Math.max(0, data.freezeCols || 0));
+    const colLeft = new Array(visibleCols);
+    let leftAcc = 42;
+    for (let c = 0; c < visibleCols; c++) {
+      colLeft[c] = leftAcc;
+      leftAcc += data.colWidthsPx?.get(c) || 104;
+    }
+    const rowTop = new Array(visibleRows);
+    let topAcc = 24;
+    for (let r = 0; r < visibleRows; r++) {
+      rowTop[r] = topAcc;
+      topAcc += data.rowHeightsPx?.get(r) || 24;
+    }
+    const autoFilter = data.autoFilter || null;
+    const isRowHidden = (row) => {
+      if (data.rowHidden?.has(row)) return true;
+      if (!autoFilter || row <= autoFilter.r0 || row > autoFilter.r1) return false;
+      for (const [col, values] of autoFilter.filters.entries()) {
+        const cell = data.cells.get(`${row},${col}`);
+        if (!values.has(cell?.display ?? "")) return true;
+      }
+      return false;
+    };
     for (let c = 0; c < visibleCols; c++) {
       const th = document.createElement("th");
       th.className = "xlsx-col-hdr";
       const wPx = data.colWidthsPx?.get(c) || 104;
       th.style.width = `${wPx}px`;
       th.style.minWidth = `${wPx}px`;
+      if (c < freezeCols) {
+        th.classList.add("frozen-col");
+        th.style.left = `${colLeft[c]}px`;
+      }
       th.textContent = colIndexToLetters(c);
       th.dataset.col = String(c);
       th.title = `${colIndexToLetters(c)} ${t("列", "column")}`;
@@ -699,8 +1064,13 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       const tr = document.createElement("tr");
       const hPx = data.rowHeightsPx?.get(r) || 24;
       tr.style.height = `${hPx}px`;
+      if (isRowHidden(r)) tr.hidden = true;
       const rth = document.createElement("th");
       rth.className = "xlsx-row-hdr";
+      if (r < freezeRows) {
+        rth.classList.add("frozen-row");
+        rth.style.top = `${rowTop[r]}px`;
+      }
       rth.textContent = String(r + 1);
       rth.dataset.row = String(r);
       rth.title = `${r + 1} ${t("行", "row")}`;
@@ -743,6 +1113,17 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
         td.className = "xlsx-cell";
         td.dataset.r = String(r);
         td.dataset.c = String(c);
+        const rowFrozen = r < freezeRows;
+        const colFrozen = c < freezeCols;
+        if (rowFrozen) {
+          td.classList.add("frozen-row");
+          td.style.top = `${rowTop[r]}px`;
+        }
+        if (colFrozen) {
+          td.classList.add("frozen-col");
+          td.style.left = `${colLeft[c]}px`;
+        }
+        if (rowFrozen && colFrozen) td.classList.add("frozen-both");
         const span = mergeMaster.get(key);
         if (span) {
           if (span.rowSpan > 1) td.rowSpan = span.rowSpan;
@@ -764,9 +1145,25 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           }
         }
         if (hitSet.has(key)) td.classList.add("pptx-search-hit");
+        if (autoFilter && r === autoFilter.r0 && c >= autoFilter.c0 && c <= autoFilter.c1) {
+          td.classList.add("xlsx-filter-head");
+          const filterBtn = document.createElement("button");
+          filterBtn.type = "button";
+          filterBtn.className = "xlsx-filter-btn";
+          if (autoFilter.filters.has(c)) filterBtn.classList.add("active");
+          filterBtn.title = t("筛选此列", "Filter this column");
+          filterBtn.setAttribute("aria-label", t("筛选此列", "Filter this column"));
+          filterBtn.innerHTML = ICONS.filter;
+          filterBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+          filterBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            openFilterPopup(c, filterBtn);
+          });
+          td.appendChild(filterBtn);
+        }
 
         td.addEventListener("pointerdown", (e) => {
-          if (e.button !== 0 || e.target?.closest?.("input")) return;
+          if (e.button !== 0 || e.target?.closest?.("input, .xlsx-filter-btn")) return;
           if (st.activeCellInput) commitInlineCell(true);
           if (e.shiftKey) {
             selectCell(r, c, true);
@@ -807,6 +1204,11 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
 
   qAct("undo").addEventListener("click", undo);
   qAct("redo").addEventListener("click", redo);
+  qAct("sort-asc").addEventListener("click", () => sortBySelection("asc"));
+  qAct("sort-desc").addEventListener("click", () => sortBySelection("desc"));
+  qAct("filter").addEventListener("click", toggleAutoFilter);
+  qAct("freeze-pane").addEventListener("click", applyFreezeAtSelection);
+  qAct("unfreeze-pane").addEventListener("click", clearFreezePanes);
   qAct("save").addEventListener("click", () => { commitInlineCell(true); onSaveRequest(); });
   qAct("row-add").addEventListener("click", () => mutate(() => wb.insertRow(st.sheetIndex, st.selRow)));
   qAct("row-del").addEventListener("click", () => mutate(() => wb.deleteRow(st.sheetIndex, st.selRow)));
@@ -1100,6 +1502,7 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     exportBytes: () => wb.exportBytes(),
     dispose: () => {
       commitInlineCell(false);
+      closeFilterPopup();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("paste", onPasteEvent);
