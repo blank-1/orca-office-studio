@@ -138,6 +138,12 @@ export const ICONS = {
   unfreezePanes: svg('<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M2.5 6.5h11M6.5 3v10M2.5 13l11-11"/>'),
 
   // Word table and page tools
+  mergeCells: svg('<rect x="2.5" y="3.5" width="4.5" height="9" rx="0.8"/><rect x="9" y="3.5" width="4.5" height="9" rx="0.8"/><path d="M5 8h6M8.5 6.5 10 8l-1.5 1.5"/>'),
+  unmergeCells: svg('<rect x="2.5" y="3.5" width="4" height="9" rx="0.8"/><rect x="9.5" y="3.5" width="4" height="9" rx="0.8"/><path d="M7 8h2M6.5 6.5 4.8 8l1.7 1.5M9.5 6.5 11.2 8l-1.7 1.5"/>'),
+  tableBorders: svg('<rect x="2.5" y="3" width="11" height="10" rx="0.8"/><path d="M2.5 6.3h11M2.5 9.7h11M6.2 3v10M9.8 3v10" stroke-dasharray="1.5 1.5"/>'),
+  pageBreak: svg('<path d="M3 2.5h6l4 4v3M3 13.5h10M2.5 9h11M8 7.2v4M6.2 9.4 8 11.2l1.8-1.8"/>'),
+  comment: svg('<path d="M3 3.5h10a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H7.5L4.5 14v-2.7H3a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M5 6h6M5 8.5h4"/>'),
+  addComment: svg('<path d="M2.8 3.5h8.7a1 1 0 0 1 1 1v5.2a1 1 0 0 1-1 1H7L4.3 13.2v-2.5H2.8a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M12.5 10.5v4M10.5 12.5h4"/>'),
   mergeRight: svg('<rect x="2.5" y="3.5" width="4.5" height="9" rx="0.8"/><rect x="9" y="3.5" width="4.5" height="9" rx="0.8"/><path d="M5 8h6M8.5 6.5 10 8l-1.5 1.5"/>'),
   mergeDown: svg('<rect x="3.5" y="2.5" width="9" height="4.5" rx="0.8"/><rect x="3.5" y="9" width="9" height="4.5" rx="0.8"/><path d="M8 5v6M6.5 8.5 8 10l1.5-1.5"/>'),
   splitCell: svg('<rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M8 3v10M2.5 8h11M5.3 8 6.8 6.5M10.7 8l-1.5 1.5"/>'),

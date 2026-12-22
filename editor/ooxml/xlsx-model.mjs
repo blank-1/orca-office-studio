@@ -294,6 +294,92 @@ export function transformFormulaReferences(
   return out;
 }
 
+/**
+ * Translate relative A1 references in a formula for copy/fill operations.
+ * Absolute `$A$1` components stay fixed; literals and quoted sheet names are preserved.
+ */
+export function translateFormulaReferences(formula, rowDelta = 0, colDelta = 0) {
+  const src = String(formula || "");
+  const dr = Math.trunc(Number(rowDelta) || 0);
+  const dc = Math.trunc(Number(colDelta) || 0);
+  if (!src || (dr === 0 && dc === 0)) return src;
+
+  const translateToken = (token) => {
+    const next = { ...token };
+    if (!token.colAbs) next.col += dc;
+    if (!token.rowAbs) next.row += dr;
+    if (next.col < 0 || next.col >= 16384 || next.row < 0 || next.row >= 1048576) return null;
+    return next;
+  };
+
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    if (src[i] === '"') {
+      out += src[i++];
+      while (i < src.length) {
+        out += src[i];
+        if (src[i] === '"') {
+          if (src[i + 1] === '"') {
+            out += src[++i];
+            i++;
+            continue;
+          }
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    const prev = i > 0 ? src[i - 1] : "";
+    if (i === 0 || !/[A-Za-z0-9_$]/.test(prev)) {
+      const prefix = parseSheetPrefixAt(src, i);
+      const refPos = prefix ? prefix.end : i;
+      const first = parseCellTokenAt(src, refPos);
+      if (first) {
+        const shiftedFirst = translateToken(first);
+        if (!shiftedFirst) {
+          out += "#REF!";
+          i = first.end;
+          continue;
+        }
+        let end = first.end;
+        let second = null;
+        let secondPrefix = null;
+        if (src[end] === ":") {
+          const afterColon = end + 1;
+          const nextPrefix = parseSheetPrefixAt(src, afterColon);
+          const nextPos = nextPrefix ? nextPrefix.end : afterColon;
+          const candidate = parseCellTokenAt(src, nextPos);
+          if (candidate) {
+            second = candidate;
+            secondPrefix = nextPrefix || null;
+            end = candidate.end;
+          }
+        }
+        const shiftedSecond = second ? translateToken(second) : null;
+        if (second && !shiftedSecond) {
+          out += "#REF!";
+          i = end;
+          continue;
+        }
+        out += prefix ? prefix.raw : "";
+        out += formatCellToken(shiftedFirst);
+        if (second) {
+          out += ":";
+          out += secondPrefix ? secondPrefix.raw : "";
+          out += formatCellToken(shiftedSecond);
+        }
+        i = end;
+        continue;
+      }
+    }
+    out += src[i++];
+  }
+  return out;
+}
+
 function sortableCellValue(cell) {
   if (!cell || (cell.raw === "" && cell.display === "")) return { kind: "empty", value: 0 };
   const display = String(cell.display ?? "");
@@ -1252,6 +1338,78 @@ export class XlsxWorkbook {
 
     this.styles = parseStyles(stylesDoc);
     this.dirtyParts.add("xl/styles.xml");
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  _clearCellContentInRange(sheetDoc, r0, c0, r1, c1, exceptRow, exceptCol) {
+    const sheetData = child(sheetDoc.documentElement, "sheetData");
+    if (!sheetData) return;
+    for (const rowEl of children(sheetData, "row")) {
+      const row = (numAttr(rowEl, "r", 0) || 0) - 1;
+      if (row < r0 || row > r1) continue;
+      for (const cEl of children(rowEl, "c")) {
+        const parsed = parseCellRef(attr(cEl, "r"));
+        if (!parsed) continue;
+        if (parsed.col < c0 || parsed.col > c1) continue;
+        if (parsed.row === exceptRow && parsed.col === exceptCol) continue;
+        removeChildren(cEl, ["f", "v", "is"]);
+        cEl.removeAttribute("t");
+      }
+    }
+  }
+
+  mergeCells(sheetIndex, range) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || !range) return false;
+    const r0 = Math.min(range.r0, range.r1);
+    const r1 = Math.max(range.r0, range.r1);
+    const c0 = Math.min(range.c0, range.c1);
+    const c1 = Math.max(range.c0, range.c1);
+    if (![r0, r1, c0, c1].every(Number.isInteger)) return false;
+    if (r0 < 0 || c0 < 0 || r0 === r1 && c0 === c1) return false;
+    const doc = this.xmlDocs.get(meta.path);
+    if (!doc) return false;
+    const data = this.getSheetData(sheetIndex);
+    if (!data) return false;
+    if (data.merges.some((m) => !(m.r1 < r0 || m.r0 > r1 || m.c1 < c0 || m.c0 > c1))) {
+      return false;
+    }
+    this._clearCellContentInRange(doc, r0, c0, r1, c1, r0, c0);
+    const mergeCellsEl = ensureWorksheetChild(doc, doc.documentElement, "mergeCells");
+    const mc = createEl(doc, NS_SS, "mergeCell");
+    mc.setAttribute("ref", formatRangeRef(r0, c0, r1, c1));
+    mergeCellsEl.appendChild(mc);
+    mergeCellsEl.setAttribute("count", String(children(mergeCellsEl, "mergeCell").length));
+    this.dirtyParts.add(meta.path);
+    return true;
+  }
+
+  unmergeCells(sheetIndex, range) {
+    const meta = this.sheets[sheetIndex];
+    if (!meta || !range) return false;
+    const r0 = Math.min(range.r0, range.r1);
+    const r1 = Math.max(range.r0, range.r1);
+    const c0 = Math.min(range.c0, range.c1);
+    const c1 = Math.max(range.c0, range.c1);
+    const doc = this.xmlDocs.get(meta.path);
+    if (!doc) return false;
+    const mergeCellsEl = child(doc.documentElement, "mergeCells");
+    if (!mergeCellsEl) return false;
+    let removed = 0;
+    for (const mc of [...children(mergeCellsEl, "mergeCell")]) {
+      const m = parseRangeRef(attr(mc, "ref"));
+      if (!m) continue;
+      if (m.r1 < r0 || m.r0 > r1 || m.c1 < c0 || m.c0 > c1) continue;
+      mergeCellsEl.removeChild(mc);
+      removed++;
+    }
+    if (!removed) return false;
+    if (children(mergeCellsEl, "mergeCell").length === 0 && mergeCellsEl.parentNode) {
+      mergeCellsEl.parentNode.removeChild(mergeCellsEl);
+    } else {
+      mergeCellsEl.setAttribute("count", String(children(mergeCellsEl, "mergeCell").length));
+    }
     this.dirtyParts.add(meta.path);
     return true;
   }

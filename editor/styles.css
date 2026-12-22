@@ -522,6 +522,179 @@ textarea {
   padding-top: 2px;
 }
 
+.docx-panel-full {
+  grid-column: 1 / -1;
+}
+
+.ps-text-input {
+  width: 100%;
+}
+
+.docx-comments-panel {
+  position: absolute;
+  top: 72px;
+  right: 12px;
+  z-index: 2000;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100% - 96px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  font-size: 12px;
+}
+
+.docx-comments-panel[hidden] {
+  display: none;
+}
+
+.docx-comment-input {
+  width: 100%;
+  min-height: 58px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.docx-comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.docx-comments-empty {
+  padding: 8px 0;
+  color: var(--muted-fg);
+}
+
+.docx-comment-item {
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid #f59e0b;
+  border-radius: 5px;
+  background: var(--bg);
+}
+
+.docx-comment-item.editing {
+  border-color: var(--primary);
+  background: var(--accent);
+}
+
+.docx-comment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.docx-comment-author {
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.docx-comment-date {
+  color: var(--muted-fg);
+  font-size: 11px;
+}
+
+.docx-comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.docx-comment-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.docx-comment-actions .btn {
+  padding: 1px 7px;
+  font-size: 11px;
+}
+
+.docx-comment-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  padding: 0 4px;
+  height: 18px;
+  vertical-align: middle;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.docx-comment-badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+.docx-page-break-block {
+  padding: 10px 6px;
+}
+
+.docx-page-break-marker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  color: var(--muted-fg);
+  font-size: 11px;
+  user-select: none;
+}
+
+.docx-page-break-marker::before,
+.docx-page-break-marker::after {
+  content: "";
+  flex: 1 1 auto;
+  border-top: 1px dashed var(--border);
+}
+
+.docx-header-preview,
+.docx-footer-preview {
+  color: var(--muted-fg);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.docx-header-preview {
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.docx-footer-preview {
+  padding-top: 4px;
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.toolbar-group[hidden] {
+  display: none !important;
+}
+
 /* XLSX Editor Styles */
 .formula-bar {
   display: flex;
@@ -623,6 +796,29 @@ textarea {
   background: rgba(37, 99, 235, 0.18);
   color: var(--primary);
  }
+
+.xlsx-fill-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 9px;
+  height: 9px;
+  background: var(--primary);
+  border: 1px solid #ffffff;
+  border-radius: 1px;
+  cursor: crosshair;
+  z-index: 12;
+}
+
+.xlsx-fill-handle:hover {
+  background: #1d4ed8;
+}
+
+.xlsx-cell.xlsx-fill-preview {
+  background: rgba(37, 99, 235, 0.14) !important;
+  outline: 1px dashed rgba(37, 99, 235, 0.7);
+  outline-offset: -1px;
+}
 
 .xlsx-cell-input {
   width: 100%;

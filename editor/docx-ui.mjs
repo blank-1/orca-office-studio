@@ -90,6 +90,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <button data-act="add-p" class="btn" title="添加段落">+ 段落</button>
           <button data-act="add-tbl" class="btn" title="添加表格">+ 表格</button>
           <button data-act="add-img" class="btn" title="插入本地图片">+ 图片</button>
+          <button data-act="add-page-break" class="btn btn-icon icon-btn" title="插入分页符">${ICONS.pageBreak}</button>
           <input data-role="image-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" hidden />
           <span data-role="tbl-size-wrap" class="size-pair" hidden>
             <label class="size-chip" title="列宽">${ICONS.colWidth}<input data-role="tbl-col-w" class="size-input" type="number" min="30" max="700" step="10" /></label>
@@ -102,11 +103,31 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           <button data-act="tbl-merge-right" class="btn btn-icon icon-btn" title="合并右侧单元格" hidden>${ICONS.mergeRight}</button>
           <button data-act="tbl-merge-down" class="btn btn-icon icon-btn" title="合并下方单元格" hidden>${ICONS.mergeDown}</button>
           <button data-act="tbl-split" class="btn btn-icon icon-btn" title="拆分单元格" hidden>${ICONS.splitCell}</button>
+          <span data-role="tbl-format-group" class="toolbar-group" hidden>
+            <select data-role="tbl-border-preset" class="select-ctrl" title="表格边框样式">
+              <option value="all">全部边框</option>
+              <option value="outside">外侧边框</option>
+              <option value="inside">内部边框</option>
+              <option value="none">无边框</option>
+            </select>
+            <select data-role="tbl-border-size" class="select-ctrl" title="边框粗细">
+              <option value="4">0.5 pt</option>
+              <option value="8">1 pt</option>
+              <option value="12">1.5 pt</option>
+              <option value="18">2.25 pt</option>
+            </select>
+            <label class="color-chip color-chip-icon" title="边框颜色"><span class="color-glyph" aria-hidden="true">▦</span><input data-role="tbl-border-color" type="color" value="#cbd5e1" /></label>
+            <button data-act="tbl-border-apply" class="btn btn-icon icon-btn" title="应用表格边框">${ICONS.tableBorders}</button>
+            <label class="color-chip color-chip-icon" title="单元格底纹"><span class="color-glyph" aria-hidden="true">▧</span><input data-role="tbl-fill" type="color" value="#ffffff" /></label>
+            <button data-act="tbl-nofill" class="btn btn-icon icon-btn" title="无底纹" hidden>${ICONS.noFill}</button>
+          </span>
           <button data-act="del-block" class="btn btn-icon icon-btn btn-danger" title="删除当前块">${ICONS.trash}</button>
         </div>
         <span class="spacer"></span>
         <div class="toolbar-group">
           <button data-act="page-setup" class="btn btn-icon icon-btn" title="页面设置">${ICONS.pageSetup}</button>
+          <button data-act="comments-toggle" class="btn btn-icon icon-btn" title="批注">${ICONS.comment}</button>
+          <button data-act="add-comment" class="btn btn-icon icon-btn" title="添加批注">${ICONS.addComment}</button>
           <button data-act="find" class="btn btn-icon icon-btn" title="查找 (Ctrl+F)">${ICONS.find}</button>
           <button data-act="outline" class="btn btn-icon icon-btn active" title="切换目录">${ICONS.outline}</button>
         </div>
@@ -197,10 +218,29 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
             <input data-role="ps-margin-left" class="size-input ps-size-input" type="number" min="0" max="12" step="0.1" />
           </label>
         </div>
+        <div class="docx-panel-subtitle">页眉页脚</div>
+        <div class="docx-panel-grid">
+          <label class="docx-panel-field docx-panel-full">页眉
+            <input data-role="ps-header" class="select-ctrl ps-text-input" type="text" placeholder="输入页眉文字…" />
+          </label>
+          <label class="docx-panel-field docx-panel-full">页脚
+            <input data-role="ps-footer" class="select-ctrl ps-text-input" type="text" placeholder="输入页脚文字…" />
+          </label>
+        </div>
         <div class="docx-panel-footer">
           <button data-act="ps-cancel" class="btn">取消</button>
           <button data-act="ps-apply" class="btn btn-primary">应用</button>
         </div>
+      </div>
+      <div data-role="comments-panel" class="docx-comments-panel" hidden>
+        <div class="docx-panel-title">批注</div>
+        <div data-role="comments-target" class="meta-text"></div>
+        <textarea data-role="comment-input" class="docx-comment-input" rows="3" placeholder="输入批注…"></textarea>
+        <div class="docx-panel-footer">
+          <button data-act="comment-cancel" class="btn" hidden>取消</button>
+          <button data-act="comment-save" class="btn btn-primary">添加批注</button>
+        </div>
+        <div data-role="comments-list" class="docx-comments-list"></div>
       </div>
     </div>
   `;
@@ -242,6 +282,17 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
   const psMarginRightEl = qRole("ps-margin-right");
   const psMarginBottomEl = qRole("ps-margin-bottom");
   const psMarginLeftEl = qRole("ps-margin-left");
+  const psHeaderEl = qRole("ps-header");
+  const psFooterEl = qRole("ps-footer");
+  const tblFormatGroupEl = qRole("tbl-format-group");
+  const tblBorderPresetEl = qRole("tbl-border-preset");
+  const tblBorderSizeEl = qRole("tbl-border-size");
+  const tblBorderColorEl = qRole("tbl-border-color");
+  const tblFillEl = qRole("tbl-fill");
+  const commentsPanelEl = qRole("comments-panel");
+  const commentsTargetEl = qRole("comments-target");
+  const commentInputEl = qRole("comment-input");
+  const commentsListEl = qRole("comments-list");
   const PX_PER_CM = 96 / 2.54;
 
   const st = {
@@ -257,6 +308,8 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     outlineFilter: "",
     outlineActiveBlock: -1,
     outlineItems: [],
+    commentsOpen: false,
+    editingCommentId: null,
   };
   let outlineSuppressScrollSync = false;
   let outlineJumpTimer = 0;
@@ -610,6 +663,9 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     psMarginRightEl.value = (page.marginRightPx / PX_PER_CM).toFixed(2);
     psMarginBottomEl.value = (page.marginBottomPx / PX_PER_CM).toFixed(2);
     psMarginLeftEl.value = (page.marginLeftPx / PX_PER_CM).toFixed(2);
+    const hf = docModel.getHeaderFooter();
+    psHeaderEl.value = hf.header || "";
+    psFooterEl.value = hf.footer || "";
     syncPageSetupSizeInputs();
     pageSetupPanelEl.hidden = false;
   }
@@ -642,8 +698,8 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
       psMarginLeftEl.value,
     ].map((value) => Number(value) * PX_PER_CM);
     if (margins.some((value) => !Number.isFinite(value) || value < 0)) return;
-    const ok = mutate(() =>
-      docModel.updatePageSetup({
+    const ok = mutate(() => {
+      const pageOk = docModel.updatePageSetup({
         widthPx,
         heightPx,
         orientation,
@@ -651,8 +707,13 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
         marginRightPx: margins[1],
         marginBottomPx: margins[2],
         marginLeftPx: margins[3],
-      }),
-    );
+      });
+      if (!pageOk) return false;
+      return docModel.updateHeaderFooter({
+        header: psHeaderEl.value,
+        footer: psFooterEl.value,
+      });
+    });
     if (ok === true) closePageSetupPanel();
   }
 
@@ -708,6 +769,146 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     }
   }
 
+  function currentCommentTarget() {
+    const blocks = docModel.getBlocks();
+    const block = blocks[st.selectedBlock];
+    if (!block) return null;
+    if (block.kind === "paragraph") {
+      return {
+        blockIndex: block.blockIndex,
+        rowIndex: null,
+        colIndex: null,
+        label: t("当前段落", "Current paragraph"),
+      };
+    }
+    if (
+      block.kind === "table" &&
+      st.selectedCell &&
+      st.selectedCell.blockIndex === block.blockIndex
+    ) {
+      return {
+        blockIndex: block.blockIndex,
+        rowIndex: st.selectedCell.row,
+        colIndex: st.selectedCell.col,
+        label: t(
+          `表格单元格（第 ${st.selectedCell.row + 1} 行，第 ${st.selectedCell.col + 1} 列）`,
+          `Table cell (row ${st.selectedCell.row + 1}, col ${st.selectedCell.col + 1})`,
+        ),
+      };
+    }
+    return null;
+  }
+
+  function resetCommentDraft() {
+    st.editingCommentId = null;
+    commentInputEl.value = "";
+  }
+
+  function renderCommentsPanel() {
+    commentsPanelEl.hidden = !st.commentsOpen;
+    qAct("comments-toggle").classList.toggle("active", st.commentsOpen);
+    if (!st.commentsOpen) return;
+    const target = currentCommentTarget();
+    commentsTargetEl.textContent = target
+      ? `${t("目标：", "Target: ")}${target.label}`
+      : t("请选择段落或表格单元格", "Select a paragraph or table cell");
+    const saveBtn = qAct("comment-save");
+    saveBtn.textContent = st.editingCommentId ? t("更新批注", "Update comment") : t("添加批注", "Add comment");
+    saveBtn.disabled = readOnly;
+    qAct("comment-cancel").hidden = !st.editingCommentId;
+    commentInputEl.disabled = readOnly;
+    const comments = docModel.getComments();
+    commentsListEl.textContent = "";
+    if (!comments.length) {
+      const empty = document.createElement("div");
+      empty.className = "docx-comments-empty";
+      empty.textContent = t("暂无批注", "No comments yet");
+      commentsListEl.appendChild(empty);
+      return;
+    }
+    for (const comment of comments) {
+      const item = document.createElement("div");
+      item.className = "docx-comment-item";
+      item.dataset.commentId = comment.id;
+      if (st.editingCommentId === comment.id) item.classList.add("editing");
+      const head = document.createElement("div");
+      head.className = "docx-comment-head";
+      const author = document.createElement("span");
+      author.className = "docx-comment-author";
+      author.textContent = comment.author || t("未知作者", "Unknown author");
+      const time = document.createElement("span");
+      time.className = "docx-comment-date";
+      time.textContent = (comment.date || "").slice(0, 16).replace("T", " ");
+      head.append(author, time);
+      const text = document.createElement("div");
+      text.className = "docx-comment-text";
+      text.textContent = comment.text;
+      const actions = document.createElement("div");
+      actions.className = "docx-comment-actions";
+      if (!readOnly) {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "btn";
+        edit.textContent = t("编辑", "Edit");
+        edit.addEventListener("click", () => {
+          st.editingCommentId = comment.id;
+          commentInputEl.value = comment.text;
+          renderCommentsPanel();
+          commentInputEl.focus();
+        });
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "btn";
+        del.textContent = t("删除", "Delete");
+        del.addEventListener("click", () => {
+          mutate(() => docModel.deleteComment(comment.id));
+          if (st.editingCommentId === comment.id) resetCommentDraft();
+          renderCommentsPanel();
+        });
+        actions.append(edit, del);
+      }
+      item.append(head, text, actions);
+      commentsListEl.appendChild(item);
+    }
+  }
+
+  function cssBorder(side) {
+    if (!side) return "";
+    const val = String(side.val || "").toLowerCase();
+    if (!val || val === "nil" || val === "none") return "none";
+    const sz = Number(side.size) || 4;
+    const px = Math.max(1, Math.round(sz / 6));
+    const color = side.color || "#cbd5e1";
+    return `${px}px solid ${color}`;
+  }
+
+  function tableCellBorder(block, cell, rowIndex, colIndex, side, outer, inner) {
+    if (cell?.borders?.[side]) return cssBorder(cell.borders[side]);
+    const borders = block.borders;
+    if (!borders) return "";
+    const isOuter =
+      outer === "row"
+        ? rowIndex === 0 || rowIndex === (block.rows?.length || 1) - 1
+        : colIndex === 0 || colIndex === ((block.rows?.[rowIndex]?.cells?.length || 1) - 1);
+    const key = isOuter ? side : inner;
+    return cssBorder(borders[key] || borders[side]);
+  }
+
+  function addCommentBadge(target, ids, onOpen) {
+    if (!ids?.length) return;
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "docx-comment-badge";
+    badge.title = t(`查看批注（${ids.length}）`, `View comments (${ids.length})`);
+    badge.setAttribute("aria-label", badge.title);
+    badge.innerHTML = `${ICONS.comment}<span>${ids.length}</span>`;
+    badge.addEventListener("click", (event) => {
+      event.stopPropagation();
+      onOpen();
+    });
+    target.appendChild(badge);
+  }
+
   function render() {
     const blocks = docModel.getBlocks();
     if (st.selectedBlock >= blocks.length) st.selectedBlock = Math.max(0, blocks.length - 1);
@@ -717,7 +918,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     for (const block of blocks) {
       if (block.kind === "paragraph") {
         charCount += [...block.plainText.replace(/\s/g, "")].length;
-      } else {
+      } else if (block.kind === "table") {
         for (const row of block.rows) {
           for (const cell of row.cells) charCount += [...cell.plainText.replace(/\s/g, "")].length;
         }
@@ -730,13 +931,20 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     qAct("add-p").disabled = readOnly;
     qAct("add-tbl").disabled = readOnly;
     qAct("add-img").disabled = readOnly;
+    qAct("add-page-break").disabled = readOnly;
     qAct("page-setup").disabled = readOnly;
+    qAct("comment-save").disabled = readOnly;
+    qAct("tbl-border-apply").disabled = readOnly;
+    tblBorderPresetEl.disabled = readOnly;
+    tblBorderSizeEl.disabled = readOnly;
+    tblBorderColorEl.disabled = readOnly;
     qAct("del-block").disabled = readOnly || blocks.length <= 1;
 
     const selBlock = blocks[st.selectedBlock] || null;
     const isPara = selBlock?.kind === "paragraph";
     const isTbl = selBlock?.kind === "table";
     const hasCell = isTbl && st.selectedCell && st.selectedCell.blockIndex === selBlock.blockIndex;
+    tblFillEl.disabled = readOnly || !hasCell;
     qAct("tbl-add-row").hidden = !isTbl;
     qAct("tbl-del-row").hidden = !isTbl;
     qAct("tbl-add-col").hidden = !isTbl;
@@ -764,6 +972,8 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
       qAct("tbl-split").disabled = readOnly || !canSplit;
     }
     tblSizeWrapEl.hidden = !hasCell;
+    tblFormatGroupEl.hidden = !isTbl;
+    qAct("tbl-nofill").hidden = !hasCell;
     for (const a of ["valign-t", "valign-c", "valign-b"]) qAct(a).hidden = !hasCell;
     headingSelectEl.disabled = readOnly || !isPara;
     fontFamilyEl.disabled = readOnly || !isPara;
@@ -792,6 +1002,18 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
       lineHeightEl.value = c?.lineHeight ? String(Number(c.lineHeight.toFixed(2))) : "";
       tblColWEl.value = String(selBlock.colWidthsPx?.[st.selectedCell.col] || 140);
       tblRowHEl.value = String(selBlock.rows[st.selectedCell.row]?.heightPx || 32);
+      tblFillEl.value =
+        c?.fill && /^#[0-9a-fA-F]{6}$/.test(c.fill) ? c.fill : "#ffffff";
+    }
+    if (isTbl) {
+      const borderTop = selBlock.borders?.top || selBlock.borders?.insideH || null;
+      if (borderTop) {
+        tblBorderColorEl.value =
+          borderTop.color && /^#[0-9a-fA-F]{6}$/.test(borderTop.color)
+            ? borderTop.color
+            : "#cbd5e1";
+        if (borderTop.size) tblBorderSizeEl.value = String(borderTop.size);
+      }
     }
 
     renderOutline();
@@ -808,6 +1030,13 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     pageEl.style.padding = `${pageSetup.marginTopPx}px ${pageSetup.marginRightPx}px ${pageSetup.marginBottomPx}px ${pageSetup.marginLeftPx}px`;
     pageEl.style.transform = st.zoom === 1 ? "" : `scale(${st.zoom})`;
     pageEl.style.transformOrigin = "top center";
+    const headerFooter = docModel.getHeaderFooter();
+    if (headerFooter.header) {
+      const preview = document.createElement("div");
+      preview.className = "docx-header-preview";
+      preview.textContent = headerFooter.header;
+      pageEl.appendChild(preview);
+    }
 
     for (const block of blocks) {
       if (block.kind === "paragraph") {
@@ -826,7 +1055,27 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
           bul.textContent = "• ";
           pDiv.appendChild(bul);
         }
-        renderParagraphRuns(pDiv, block);
+        const pageBreakOnly = block.pageBreak && block.runs.length === 0 && block.images.length === 0;
+        if (pageBreakOnly) {
+          pDiv.classList.add("docx-page-break-block");
+        } else {
+          renderParagraphRuns(pDiv, block);
+        }
+        if (block.pageBreak) {
+          const breakMark = document.createElement("div");
+          breakMark.className = "docx-page-break-marker";
+          breakMark.textContent = t("分页符", "Page break");
+          pDiv.appendChild(breakMark);
+        }
+        if (block.commentIds?.length) {
+          pDiv.classList.add("has-comments");
+          addCommentBadge(pDiv, block.commentIds, () => {
+            st.selectedBlock = block.blockIndex;
+            st.selectedCell = null;
+            st.commentsOpen = true;
+            render();
+          });
+        }
         pDiv.addEventListener("click", () => {
           st.selectedCell = null;
           if (st.selectedBlock !== block.blockIndex) {
@@ -837,6 +1086,7 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
         });
         pDiv.addEventListener("dblclick", (e) => {
           e.stopPropagation();
+          if (pageBreakOnly) return;
           st.selectedBlock = block.blockIndex;
           openBlockEditor(block.blockIndex, pDiv, block.plainText, (txt) => mutate(() => docModel.updateParagraphText(block.blockIndex, txt)));
         });
@@ -874,10 +1124,27 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
             td.style.textAlign = cell.align === "center" ? "center" : cell.align === "right" ? "right" : "left";
             td.style.verticalAlign = cell.valign === "center" ? "middle" : cell.valign === "bottom" ? "bottom" : "top";
             if (cell.lineHeight) td.style.lineHeight = String(cell.lineHeight);
+            const topBorder = tableCellBorder(block, cell, rIdx, cIdx, "top", "row", "insideH");
+            const rightBorder = tableCellBorder(block, cell, rIdx, cIdx, "right", "col", "insideV");
+            const bottomBorder = tableCellBorder(block, cell, rIdx, cIdx, "bottom", "row", "insideH");
+            const leftBorder = tableCellBorder(block, cell, rIdx, cIdx, "left", "col", "insideV");
+            if (topBorder) td.style.borderTop = topBorder;
+            if (rightBorder) td.style.borderRight = rightBorder;
+            if (bottomBorder) td.style.borderBottom = bottomBorder;
+            if (leftBorder) td.style.borderLeft = leftBorder;
             if (st.selectedCell && st.selectedCell.blockIndex === block.blockIndex && st.selectedCell.row === rIdx && st.selectedCell.col === cIdx) {
               td.classList.add("docx-td-selected");
             }
             td.textContent = cell.plainText;
+            if (cell.commentIds?.length) {
+              td.classList.add("has-comments");
+              addCommentBadge(td, cell.commentIds, () => {
+                st.selectedBlock = block.blockIndex;
+                st.selectedCell = { blockIndex: block.blockIndex, row: rIdx, col: cIdx };
+                st.commentsOpen = true;
+                render();
+              });
+            }
             td.addEventListener("click", (e) => {
               e.stopPropagation();
               st.selectedBlock = block.blockIndex;
@@ -898,6 +1165,14 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
         pageEl.appendChild(wrap);
       }
     }
+    if (headerFooter.footer) {
+      const preview = document.createElement("div");
+      preview.className = "docx-footer-preview";
+      preview.textContent = headerFooter.footer;
+      pageEl.appendChild(preview);
+    }
+    qAct("add-comment").disabled = readOnly || !currentCommentTarget();
+    renderCommentsPanel();
   }
 
   const patchParaOrCell = (patch) => {
@@ -958,6 +1233,14 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     const idx = mutate(() => docModel.insertTable(st.selectedBlock, { rows: 3, cols: 3 }));
     if (typeof idx === "number" && idx >= 0) { st.selectedBlock = idx; render(); }
   });
+  qAct("add-page-break").addEventListener("click", () => {
+    const idx = mutate(() => docModel.insertPageBreak(st.selectedBlock));
+    if (typeof idx === "number" && idx >= 0) {
+      st.selectedBlock = idx;
+      st.selectedCell = null;
+      render();
+    }
+  });
   qAct("add-img").addEventListener("click", () => {
     if (!readOnly) imageInputEl.click();
   });
@@ -981,10 +1264,79 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     if (!sc) return;
     mutate(() => docModel.splitTableCell(sc.blockIndex, sc.row, sc.col));
   });
+  qAct("tbl-border-apply").addEventListener("click", () => {
+    if (readOnly) return;
+    const block = docModel.getBlocks()[st.selectedBlock];
+    if (block?.kind !== "table") return;
+    mutate(() =>
+      docModel.setTableBorders(block.blockIndex, {
+        preset: tblBorderPresetEl.value,
+        size: Number(tblBorderSizeEl.value) || 4,
+        color: tblBorderColorEl.value,
+      }),
+    );
+  });
+  tblFillEl.addEventListener("change", () => {
+    const sc = st.selectedCell;
+    if (readOnly || !sc) return;
+    mutate(() => docModel.updateTableCellStyle(sc.blockIndex, sc.row, sc.col, { fill: tblFillEl.value }));
+  });
+  qAct("tbl-nofill").addEventListener("click", () => {
+    const sc = st.selectedCell;
+    if (readOnly || !sc) return;
+    mutate(() => docModel.updateTableCellStyle(sc.blockIndex, sc.row, sc.col, { fill: "" }));
+  });
+  qAct("comments-toggle").addEventListener("click", () => {
+    st.commentsOpen = !st.commentsOpen;
+    if (!st.commentsOpen) resetCommentDraft();
+    else closePageSetupPanel();
+    renderCommentsPanel();
+  });
+  qAct("add-comment").addEventListener("click", () => {
+    st.commentsOpen = true;
+    closePageSetupPanel();
+    resetCommentDraft();
+    renderCommentsPanel();
+    commentInputEl.focus();
+  });
+  qAct("comment-cancel").addEventListener("click", () => {
+    resetCommentDraft();
+    renderCommentsPanel();
+  });
+  qAct("comment-save").addEventListener("click", () => {
+    if (readOnly) return;
+    const target = currentCommentTarget();
+    const text = commentInputEl.value;
+    if (!target || !text.trim()) {
+      commentInputEl.focus();
+      return;
+    }
+    const editingId = st.editingCommentId;
+    resetCommentDraft();
+    if (editingId) {
+      mutate(() => docModel.updateComment(editingId, text));
+    } else {
+      mutate(() =>
+        docModel.addComment(target.blockIndex, {
+          rowIndex: target.rowIndex,
+          colIndex: target.colIndex,
+          text,
+          author: "Orca",
+        }),
+      );
+    }
+    renderCommentsPanel();
+  });
   qAct("page-setup").addEventListener("click", () => {
     if (readOnly) return;
-    if (pageSetupPanelEl.hidden) openPageSetupPanel();
-    else closePageSetupPanel();
+    if (pageSetupPanelEl.hidden) {
+      st.commentsOpen = false;
+      resetCommentDraft();
+      renderCommentsPanel();
+      openPageSetupPanel();
+    } else {
+      closePageSetupPanel();
+    }
   });
   qAct("ps-cancel").addEventListener("click", closePageSetupPanel);
   qAct("ps-apply").addEventListener("click", applyPageSetup);
@@ -1092,7 +1444,10 @@ export async function mountDocxEditor(container, { bytes, fileType, readOnly, on
     },
     { passive: true },
   );
-  const offLanguage = onLanguageChange(() => renderOutline());
+  const offLanguage = onLanguageChange(() => {
+    renderOutline();
+    renderCommentsPanel();
+  });
   qAct("zoom-in").addEventListener("click", () => { st.zoom = Math.min(2, st.zoom + 0.15); render(); qAct("zoom-reset").textContent = `${Math.round(st.zoom * 100)}%`; });
   qAct("zoom-out").addEventListener("click", () => { st.zoom = Math.max(0.6, st.zoom - 0.15); render(); qAct("zoom-reset").textContent = `${Math.round(st.zoom * 100)}%`; });
   qAct("zoom-reset").addEventListener("click", () => { st.zoom = 1; render(); qAct("zoom-reset").textContent = "100%"; });

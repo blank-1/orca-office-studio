@@ -3,12 +3,17 @@ import test from "node:test";
 import { ZipArchive } from "./editor/zip.mjs";
 import { PptxDeck, txBodyPlainText } from "./editor/ooxml/model.mjs";
 import { DocxDocument } from "./editor/ooxml/docx-model.mjs";
-import { XlsxWorkbook, transformFormulaReferences } from "./editor/ooxml/xlsx-model.mjs";
+import {
+  XlsxWorkbook,
+  transformFormulaReferences,
+  translateFormulaReferences,
+} from "./editor/ooxml/xlsx-model.mjs";
 import { resolveColorElement } from "./editor/ooxml/colors.mjs";
 import { resolveCssFont } from "./editor/render.mjs";
 import {
   computeAutoSumFormula,
   computeCurrentRegion,
+  computeFillTarget,
   detectHeaderRow,
   encodeClipboardTable,
   parseClipboardTable,
@@ -1353,4 +1358,140 @@ test("Word page setup, image insertion, and table merge/split round-trip", async
   assert.ok(ct.includes('ContentType="image/png"'));
   const rels = await exportedZip.file("word/_rels/document.xml.rels").async("string");
   assert.ok(rels.includes('Target="media/image1.png"'));
+});
+
+test("Excel merge/unmerge and fill formula translation", async () => {
+  assert.equal(
+    translateFormulaReferences('SUM(A1:B2)+$C$3+"A1"+OTHER!D4', 2, 1),
+    'SUM(B3:C4)+$C$3+"A1"+OTHER!E6',
+  );
+  assert.equal(translateFormulaReferences("A1", -1, 0), "#REF!");
+  assert.equal(translateFormulaReferences("A1", 0, -1), "#REF!");
+  assert.deepEqual(
+    computeFillTarget({ r0: 0, c0: 0, r1: 0, c1: 1 }, 3, 1),
+    { r0: 0, c0: 0, r1: 3, c1: 1 },
+  );
+  assert.deepEqual(
+    computeFillTarget({ r0: 0, c0: 0, r1: 0, c1: 1 }, 2, 4),
+    { r0: 0, c0: 0, r1: 2, c1: 4 },
+  );
+  assert.equal(computeFillTarget({ r0: 0, c0: 0, r1: 0, c1: 1 }, 0, 1), null);
+
+  const zip = new ZipArchive();
+  zip.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`);
+  zip.file("xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>`);
+  zip.file("xl/worksheets/sheet1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>20</v></c></row>
+    <row r="2"><c r="A2"><v>30</v></c><c r="B2"><v>40</v></c></row>
+  </sheetData>
+</worksheet>`);
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+  const wb = await XlsxWorkbook.load(bytes, xmlCodec);
+  assert.equal(wb.mergeCells(0, { r0: 0, c0: 0, r1: 1, c1: 1 }), true);
+  let data = wb.getSheetData(0);
+  assert.deepEqual(data.merges, [{ r0: 0, c0: 0, r1: 1, c1: 1 }]);
+  assert.equal(data.cells.get("0,0").display, "10");
+  assert.equal(data.cells.get("1,1").display, "");
+  assert.equal(wb.mergeCells(0, { r0: 0, c0: 0, r1: 0, c1: 1 }), false);
+  assert.equal(wb.mergeCells(0, { r0: 3, c0: 0, r1: 3, c1: 0 }), false);
+
+  const exported = await wb.exportBytes();
+  const reloaded = await XlsxWorkbook.load(exported, xmlCodec);
+  assert.deepEqual(reloaded.getSheetData(0).merges, [{ r0: 0, c0: 0, r1: 1, c1: 1 }]);
+  assert.equal(reloaded.unmergeCells(0, { r0: 0, c0: 0, r1: 0, c1: 0 }), true);
+  assert.deepEqual(reloaded.getSheetData(0).merges, []);
+});
+
+test("Word page breaks, header/footer, table borders/shading and comments round-trip", async () => {
+  const zip = new ZipArchive();
+  zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`);
+  zip.file("word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>`);
+  zip.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><w:r><w:t>Intro</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Second</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>`);
+  const bytes = await zip.generateAsync({ type: "uint8array" });
+  const doc = await DocxDocument.load(bytes, xmlCodec);
+
+  const breakIdx = doc.insertPageBreak(0);
+  assert.equal(breakIdx, 1);
+  let blocks = doc.getBlocks();
+  assert.equal(blocks[1].pageBreak, true);
+  assert.equal(blocks[1].plainText, "");
+
+  const tblIdx = doc.insertTable(0, { rows: 2, cols: 2 });
+  assert.equal(tblIdx, 1);
+  assert.equal(
+    doc.setTableBorders(tblIdx, { preset: "outside", size: 8, color: "#336699" }),
+    true,
+  );
+  assert.equal(
+    doc.updateTableCellStyle(tblIdx, 0, 0, { fill: "#fff2cc" }),
+    true,
+  );
+  assert.equal(doc.updateHeaderFooter({ header: "Report header", footer: "Report footer" }), true);
+  assert.deepEqual(doc.getHeaderFooter(), { header: "Report header", footer: "Report footer" });
+
+  const commentId = doc.addComment(0, { text: "Please verify this", author: "Tester" });
+  assert.ok(commentId);
+  assert.equal(doc.getComments().length, 1);
+  assert.equal(doc.getComments()[0].text, "Please verify this");
+  blocks = doc.getBlocks();
+  assert.ok(blocks[0].commentIds.includes(commentId));
+  assert.equal(doc.updateComment(commentId, "Verified"), true);
+  assert.equal(doc.getComments()[0].text, "Verified");
+  assert.equal(doc.updateParagraphText(0, "Intro updated"), true);
+  blocks = doc.getBlocks();
+  assert.equal(blocks[0].plainText, "Intro updated");
+  assert.ok(blocks[0].commentIds.includes(commentId));
+
+  const exported = await doc.exportBytes();
+  const reloaded = await DocxDocument.load(exported, xmlCodec);
+  const rblocks = reloaded.getBlocks();
+  assert.equal(rblocks[1].kind, "table");
+  assert.equal(rblocks[2].pageBreak, true);
+  const rtbl = rblocks[1];
+  assert.equal(rtbl.borders.top.val, "single");
+  assert.equal(rtbl.borders.top.size, 8);
+  assert.equal(rtbl.borders.top.color, "#336699");
+  assert.equal(rtbl.borders.insideH.val, "nil");
+  assert.equal(rtbl.rows[0].cells[0].fill, "#FFF2CC");
+  assert.deepEqual(reloaded.getHeaderFooter(), {
+    header: "Report header",
+    footer: "Report footer",
+  });
+  assert.equal(reloaded.getComments().length, 1);
+  assert.equal(reloaded.getComments()[0].text, "Verified");
+  assert.ok(reloaded.getBlocks()[0].commentIds.includes(commentId));
+
+  const exportedZip = await ZipArchive.loadAsync(exported);
+  const ct = await exportedZip.file("[Content_Types].xml").async("string");
+  assert.ok(ct.includes('PartName="/word/header1.xml"'));
+  assert.ok(ct.includes('PartName="/word/footer1.xml"'));
+  assert.ok(ct.includes('PartName="/word/comments.xml"'));
+  assert.ok(exportedZip.file("word/header1.xml"));
+  assert.ok(exportedZip.file("word/footer1.xml"));
+  assert.ok(exportedZip.file("word/comments.xml"));
+
+  assert.equal(reloaded.deleteComment(commentId), true);
+  assert.equal(reloaded.getComments().length, 0);
+  assert.equal(reloaded.getBlocks()[0].commentIds.length, 0);
 });

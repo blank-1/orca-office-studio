@@ -32,6 +32,14 @@ export const NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/mai
 const NS_WP = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const NS_PIC = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const REL_TYPE_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+const REL_TYPE_HEADER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+const REL_TYPE_FOOTER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const REL_TYPE_COMMENTS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const CT_HEADER = "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
+const CT_FOOTER = "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
+const CT_COMMENTS = "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+const BORDER_SIDES = ["top", "left", "bottom", "right", "insideH", "insideV"];
+const NS_XML = "http://www.w3.org/XML/1998/namespace";
 
 const IMAGE_TYPE_MAP = {
   "image/png": { ext: "png", contentType: "image/png" },
@@ -246,6 +254,7 @@ function parseParagraph(pEl, blockIndex, styles, rels) {
 
   const runs = [];
   const images = [];
+  let hasPageBreak = false;
 
   const visitRunContainer = (container) => {
     for (const ch of children(container)) {
@@ -262,7 +271,9 @@ function parseParagraph(pEl, blockIndex, styles, rels) {
         const st = localName(sub);
         if (st === "t") text += sub.textContent || "";
         else if (st === "tab") text += "\t";
-        else if (st === "br" || st === "cr") text += "\n";
+        else if (st === "br" && wAttr(sub, "type") === "page") {
+          hasPageBreak = true;
+        } else if (st === "br" || st === "cr") text += "\n";
         else if (st === "drawing" || st === "pict") {
           for (const blip of descendants(sub, "blip")) {
             const rId = attr(blip, "r:embed") || attr(blip, "embed");
@@ -293,6 +304,14 @@ function parseParagraph(pEl, blockIndex, styles, rels) {
   visitRunContainer(pEl);
 
   const plainText = runs.map((r) => r.text).join("");
+  const commentIds = [
+    ...new Set(
+      ["commentReference", "commentRangeStart", "commentRangeEnd"]
+        .flatMap((tag) => descendants(pEl, tag))
+        .map((el) => wAttr(el, "id"))
+        .filter((id) => id !== null && id !== undefined && id !== ""),
+    ),
+  ];
   return {
     kind: "paragraph",
     blockIndex,
@@ -302,13 +321,33 @@ function parseParagraph(pEl, blockIndex, styles, rels) {
     listLevel,
     indentLeftPx,
     lineHeight,
+    pageBreak: hasPageBreak,
+    commentIds,
     runs,
     images,
     plainText,
   };
 }
 
+function parseBordersElement(bordersEl) {
+  if (!bordersEl) return null;
+  const out = {};
+  for (const side of BORDER_SIDES) {
+    const el = child(bordersEl, side);
+    if (!el) continue;
+    const val = (wAttr(el, "val") || "").toLowerCase();
+    out[side] = {
+      val: val || "single",
+      size: Number.isFinite(Number(wAttr(el, "sz"))) ? Number(wAttr(el, "sz")) : null,
+      color: parseColorHex(wAttr(el, "color")),
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function parseWordTable(tblEl, blockIndex, styles, rels) {
+  const tblPr = child(tblEl, "tblPr");
+  const borders = parseBordersElement(tblPr ? child(tblPr, "tblBorders") : null);
   const tblGrid = child(tblEl, "tblGrid");
   const colWidthsPx = tblGrid
     ? children(tblGrid, "gridCol").map((gc) => {
@@ -335,9 +374,11 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
       const fill = shdEl ? parseColorHex(wAttr(shdEl, "fill")) : null;
       const vAlignEl = tcPr ? child(tcPr, "vAlign") : null;
       const valign = vAlignEl ? (wAttr(vAlignEl, "val") || "top") : "top";
+      const cellBorders = parseBordersElement(tcPr ? child(tcPr, "tcBorders") : null);
 
       const paragraphs = children(tcEl, "p").map((p, i) => parseParagraph(p, i, styles, rels));
       const plainText = paragraphs.map((p) => p.plainText).join("\n");
+      const commentIds = [...new Set(paragraphs.flatMap((p) => p.commentIds || []))];
       cells.push({
         gridSpan,
         vMergeContinue,
@@ -348,6 +389,8 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
         valign,
         align: paragraphs[0]?.align || "left",
         lineHeight: paragraphs[0]?.lineHeight || null,
+        borders: cellBorders,
+        commentIds,
         paragraphs,
         plainText,
       });
@@ -380,6 +423,7 @@ function parseWordTable(tblEl, blockIndex, styles, rels) {
     kind: "table",
     blockIndex,
     colWidthsPx,
+    borders,
     rows,
   };
 }
@@ -389,13 +433,28 @@ function applyTextToWordParagraph(doc, pEl, newText) {
   const firstR = child(pEl, "r");
   const templateRPr = firstR ? child(firstR, "rPr") : null;
   const preserved = [];
+  const commentStarts = [];
+  const commentEnds = [];
 
   for (const ch of [...children(pEl)]) {
     if (localName(ch) === "pPr") continue;
-    if (descendants(ch, "drawing").length > 0 || descendants(ch, "pict").length > 0) {
+    const tag = localName(ch);
+    if (tag === "commentRangeStart") {
+      commentStarts.push(ch.cloneNode(true));
+    } else if (
+      tag === "commentRangeEnd" ||
+      descendants(ch, "commentReference").length > 0
+    ) {
+      commentEnds.push(ch.cloneNode(true));
+    } else if (descendants(ch, "drawing").length > 0 || descendants(ch, "pict").length > 0) {
       preserved.push(ch.cloneNode(true));
     }
     pEl.removeChild(ch);
+  }
+
+  for (const start of commentStarts) {
+    if (start.parentNode) start.parentNode.removeChild(start);
+    pEl.appendChild(start);
   }
 
   const lines = String(newText ?? "").replace(/\r\n/g, "\n").split("\n");
@@ -410,6 +469,7 @@ function applyTextToWordParagraph(doc, pEl, newText) {
     pEl.appendChild(r);
   });
 
+  for (const end of commentEnds) pEl.appendChild(end);
   for (const run of preserved) pEl.appendChild(run);
 
   if (pPr && pEl.firstChild !== pPr) {
@@ -509,6 +569,18 @@ export class DocxDocument {
     this.styles = styles;
     this.headingStyleIds = headingStyleIds;
     this.rels = parseRelsDoc(this.xmlDocs.get("word/_rels/document.xml.rels"), "word/document.xml");
+    const extraParts = [];
+    this.zip.forEach((name) => {
+      if (name === "word/comments.xml" || /^word\/(?:header|footer)\d*\.xml$/i.test(name)) {
+        extraParts.push(name);
+      }
+    });
+    for (const path of extraParts) {
+      if (this.xmlDocs.has(path)) continue;
+      const file = this.zip.file(path);
+      if (!file) continue;
+      this.xmlDocs.set(path, this.parseXml(await file.async("string")));
+    }
   }
 
   _getBody() {
@@ -572,15 +644,52 @@ export class DocxDocument {
     this.mediaBlobUrls.clear();
   }
 
-  captureXmlSnapshot() {
-    const doc = this.xmlDocs.get("word/document.xml");
-    return doc ? this.serializeXml(doc) : "";
+  _isManagedSnapshotPath(path) {
+    return (
+      path === "word/document.xml" ||
+      path === "word/comments.xml" ||
+      path === "word/_rels/document.xml.rels" ||
+      path === "[Content_Types].xml" ||
+      /^word\/(?:header|footer)\d*\.xml$/i.test(path)
+    );
   }
 
-  restoreXmlSnapshot(xmlText) {
-    if (!xmlText) return;
-    this.xmlDocs.set("word/document.xml", this.parseXml(xmlText));
-    this.dirtyParts.add("word/document.xml");
+  captureXmlSnapshot() {
+    const docs = {};
+    for (const [path, doc] of this.xmlDocs) {
+      if (this._isManagedSnapshotPath(path)) docs[path] = this.serializeXml(doc);
+    }
+    return JSON.stringify({ __docxSnapshot: 1, docs });
+  }
+
+  restoreXmlSnapshot(snapshotText) {
+    if (!snapshotText) return;
+    let snapshot = null;
+    try {
+      snapshot = JSON.parse(snapshotText);
+    } catch {
+      snapshot = null;
+    }
+    if (snapshot && snapshot.__docxSnapshot === 1 && snapshot.docs) {
+      for (const path of [...this.xmlDocs.keys()]) {
+        if (this._isManagedSnapshotPath(path) && !Object.prototype.hasOwnProperty.call(snapshot.docs, path)) {
+          this.xmlDocs.delete(path);
+        }
+      }
+      for (const [path, xml] of Object.entries(snapshot.docs)) {
+        this.xmlDocs.set(path, this.parseXml(xml));
+        this.dirtyParts.add(path);
+      }
+      this.rels = parseRelsDoc(
+        this.xmlDocs.get("word/_rels/document.xml.rels"),
+        "word/document.xml",
+      );
+      return;
+    }
+    if (snapshotText.trim().startsWith("<")) {
+      this.xmlDocs.set("word/document.xml", this.parseXml(snapshotText));
+      this.dirtyParts.add("word/document.xml");
+    }
   }
 
   updateParagraphText(blockIndex, newText) {
@@ -839,6 +948,30 @@ export class DocxDocument {
     return this._getBlockNodes().indexOf(p);
   }
 
+  insertPageBreak(afterBlockIndex) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const body = this._getBody();
+    if (!doc || !body) return -1;
+    const p = createEl(doc, NS_W, "w:p");
+    const r = createEl(doc, NS_W, "w:r");
+    const br = createEl(doc, NS_W, "w:br");
+    br.setAttribute("w:type", "page");
+    r.appendChild(br);
+    p.appendChild(r);
+    const blocks = this._getBlockNodes();
+    const refNode = blocks[afterBlockIndex];
+    const sectPr = child(body, "sectPr");
+    if (refNode && refNode.nextSibling) {
+      body.insertBefore(p, refNode.nextSibling);
+    } else if (sectPr) {
+      body.insertBefore(p, sectPr);
+    } else {
+      body.appendChild(p);
+    }
+    this.dirtyParts.add("word/document.xml");
+    return this._getBlockNodes().indexOf(p);
+  }
+
   deleteBlock(blockIndex) {
     const blocks = this._getBlockNodes();
     if (blocks.length <= 1) return false;
@@ -1027,6 +1160,25 @@ export class DocxDocument {
     const tc = tr ? children(tr, "tc")[colIndex] : null;
     if (!tc) return false;
 
+    if (patch.fill !== undefined) {
+      let tcPr = child(tc, "tcPr");
+      if (!tcPr) {
+        tcPr = createEl(doc, NS_W, "w:tcPr");
+        tc.insertBefore(tcPr, tc.firstChild);
+      }
+      removeChildren(tcPr, ["shd"]);
+      const raw = patch.fill == null ? "" : String(patch.fill).trim();
+      let hex = null;
+      if (/^#[0-9a-fA-F]{6}$/.test(raw)) hex = raw.slice(1).toUpperCase();
+      else if (/^[0-9a-fA-F]{6}$/.test(raw)) hex = raw.toUpperCase();
+      if (hex) {
+        const shd = ensureOrderedWChild(doc, tcPr, "shd", TCPR_ORDER);
+        shd.setAttribute("w:val", "clear");
+        shd.setAttribute("w:color", "auto");
+        shd.setAttribute("w:fill", hex);
+      }
+    }
+
     if (patch.valign) {
       let tcPr = child(tc, "tcPr");
       if (!tcPr) {
@@ -1092,6 +1244,47 @@ export class DocxDocument {
       }
       tcW.setAttribute("w:w", twips);
       tcW.setAttribute("w:type", "dxa");
+    }
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  setTableBorders(blockIndex, { preset = "all", size = 4, color = "#cbd5e1" } = {}) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const tbl = this._getBlockNodes()[blockIndex];
+    if (!doc || !tbl || localName(tbl) !== "tbl") return false;
+    let tblPr = child(tbl, "tblPr");
+    if (!tblPr) {
+      tblPr = createEl(doc, NS_W, "w:tblPr");
+      tbl.insertBefore(tblPr, tbl.firstChild);
+    }
+    let borders = child(tblPr, "tblBorders");
+    if (!borders) {
+      borders = createEl(doc, NS_W, "w:tblBorders");
+      tblPr.appendChild(borders);
+    }
+    removeChildren(borders, BORDER_SIDES);
+    const rawColor = String(color || "#cbd5e1").trim().replace(/^#/, "");
+    const hex = /^[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor.toUpperCase() : "CBD5E1";
+    const sz = Math.max(1, Math.min(48, Math.round(Number(size) || 4)));
+    const mode = ["all", "none", "outside", "inside"].includes(preset) ? preset : "all";
+    for (const side of BORDER_SIDES) {
+      const el = createEl(doc, NS_W, `w:${side}`);
+      const isInside = side === "insideH" || side === "insideV";
+      const enabled =
+        mode === "all" || (mode === "outside" && !isInside) || (mode === "inside" && isInside);
+      if (enabled) {
+        el.setAttribute("w:val", "single");
+        el.setAttribute("w:sz", String(sz));
+        el.setAttribute("w:space", "0");
+        el.setAttribute("w:color", hex);
+      } else {
+        el.setAttribute("w:val", "nil");
+        el.setAttribute("w:sz", "0");
+        el.setAttribute("w:space", "0");
+        el.setAttribute("w:color", "auto");
+      }
+      borders.appendChild(el);
     }
     this.dirtyParts.add("word/document.xml");
     return true;
@@ -1215,6 +1408,300 @@ export class DocxDocument {
     return true;
   }
 
+  _headerFooterInfo(kind) {
+    const body = this._getBody();
+    const sectPr = body ? child(body, "sectPr") : null;
+    if (!sectPr) return { sectPr: null, refEl: null, rId: null, path: null };
+    const refs = children(sectPr, `${kind}Reference`);
+    const refEl =
+      refs.find((el) => (wAttr(el, "type") || "default") === "default") || refs[0] || null;
+    const rId = refEl ? attr(refEl, "r:id") : null;
+    const rel = rId ? this.rels.get(rId) : null;
+    const path = rel?.resolvedTarget || null;
+    return { sectPr, refEl, rId, path };
+  }
+
+  getHeaderFooter() {
+    const read = (kind) => {
+      const info = this._headerFooterInfo(kind);
+      if (!info.path) return "";
+      const doc = this.xmlDocs.get(info.path);
+      if (!doc) return "";
+      return children(doc.documentElement, "p")
+        .map((p) => descendants(p, "t").map((t) => t.textContent || "").join(""))
+        .join("\n");
+    };
+    return { header: read("header"), footer: read("footer") };
+  }
+
+  _setHeaderFooterPart(kind, text) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const body = this._getBody();
+    if (!doc || !body) return false;
+    const info = this._headerFooterInfo(kind);
+    let partPath = info.path;
+    if (!partPath) {
+      if (!String(text || "").length) return true;
+      let n = 1;
+      while (this.xmlDocs.has(`word/${kind}${n}.xml`) || this.zip.file(`word/${kind}${n}.xml`)) n++;
+      partPath = `word/${kind}${n}.xml`;
+      const tag = kind === "header" ? "hdr" : "ftr";
+      const partDoc = this.parseXml(
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:${tag} xmlns:w="${NS_W}"><w:p/></w:${tag}>`,
+      );
+      this.xmlDocs.set(partPath, partDoc);
+      const relsPath = "word/_rels/document.xml.rels";
+      const relsDoc = this._ensureDocumentRelsDoc();
+      const rId = this._nextRelId(relsDoc);
+      const relEl = createEl(relsDoc, NS_REL, "Relationship");
+      relEl.setAttribute("Id", rId);
+      relEl.setAttribute("Type", kind === "header" ? REL_TYPE_HEADER : REL_TYPE_FOOTER);
+      relEl.setAttribute("Target", `${kind}${n}.xml`);
+      relsDoc.documentElement.appendChild(relEl);
+      this.rels.set(rId, {
+        id: rId,
+        type: kind === "header" ? REL_TYPE_HEADER : REL_TYPE_FOOTER,
+        target: `${kind}${n}.xml`,
+        targetMode: "",
+        resolvedTarget: partPath,
+      });
+      this.dirtyParts.add(relsPath);
+      this._ensureOverride(`/word/${kind}${n}.xml`, kind === "header" ? CT_HEADER : CT_FOOTER);
+      const sectPr =
+        child(body, "sectPr") ||
+        (() => {
+          const created = createEl(doc, NS_W, "w:sectPr");
+          body.appendChild(created);
+          return created;
+        })();
+      setXmlnsAttr(doc.documentElement, "r", NS_R);
+      const ref = ensureOrderedWChild(doc, sectPr, `${kind}Reference`, SECT_ORDER);
+      ref.setAttribute("w:type", "default");
+      ref.setAttribute("r:id", rId);
+    } else {
+      if (!this.xmlDocs.has(partPath)) {
+        const partDoc = this.parseXml(
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:${kind === "header" ? "hdr" : "ftr"} xmlns:w="${NS_W}"><w:p/></w:${kind === "header" ? "hdr" : "ftr"}>`,
+        );
+        this.xmlDocs.set(partPath, partDoc);
+      }
+    }
+    const partDoc = this.xmlDocs.get(partPath);
+    if (!partDoc?.documentElement) return false;
+    const ps = children(partDoc.documentElement, "p");
+    let p = ps[0] || null;
+    if (!p) {
+      p = createEl(partDoc, NS_W, "w:p");
+      partDoc.documentElement.appendChild(p);
+    }
+    for (const extra of ps.slice(1)) partDoc.documentElement.removeChild(extra);
+    applyTextToWordParagraph(partDoc, p, String(text ?? ""));
+    this.dirtyParts.add(partPath);
+    this.dirtyParts.add("word/document.xml");
+    return true;
+  }
+
+  updateHeaderFooter(patch = {}) {
+    if (!patch || typeof patch !== "object") return false;
+    let touched = false;
+    if (patch.header !== undefined) {
+      if (!this._setHeaderFooterPart("header", patch.header)) return false;
+      touched = true;
+    }
+    if (patch.footer !== undefined) {
+      if (!this._setHeaderFooterPart("footer", patch.footer)) return false;
+      touched = true;
+    }
+    return touched;
+  }
+
+  _commentsDoc() {
+    return this.xmlDocs.get("word/comments.xml") || null;
+  }
+
+  _ensureCommentsDoc() {
+    let doc = this._commentsDoc();
+    if (!doc) {
+      doc = this.parseXml(
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments xmlns:w="${NS_W}"/>`,
+      );
+      this.xmlDocs.set("word/comments.xml", doc);
+    }
+    this._ensureOverride("/word/comments.xml", CT_COMMENTS);
+    let rel = [...this.rels.values()].find((entry) => entry.type === REL_TYPE_COMMENTS);
+    if (!rel) {
+      const relsDoc = this._ensureDocumentRelsDoc();
+      const rId = this._nextRelId(relsDoc);
+      const relEl = createEl(relsDoc, NS_REL, "Relationship");
+      relEl.setAttribute("Id", rId);
+      relEl.setAttribute("Type", REL_TYPE_COMMENTS);
+      relEl.setAttribute("Target", "comments.xml");
+      relsDoc.documentElement.appendChild(relEl);
+      rel = {
+        id: rId,
+        type: REL_TYPE_COMMENTS,
+        target: "comments.xml",
+        targetMode: "",
+        resolvedTarget: "word/comments.xml",
+      };
+      this.rels.set(rId, rel);
+      this.dirtyParts.add("word/_rels/document.xml.rels");
+    }
+    return doc;
+  }
+
+  getComments() {
+    const doc = this._commentsDoc();
+    if (!doc?.documentElement) return [];
+    const out = [];
+    for (const comment of children(doc.documentElement, "comment")) {
+      const id = wAttr(comment, "id");
+      if (id === null || id === undefined || id === "") continue;
+      const paragraphs = children(comment, "p").map((p) =>
+        descendants(p, "t").map((t) => t.textContent || "").join(""),
+      );
+      out.push({
+        id: String(id),
+        author: wAttr(comment, "author") || "",
+        initials: wAttr(comment, "initials") || "",
+        date: wAttr(comment, "date") || "",
+        text: paragraphs.join("\n"),
+      });
+    }
+    return out;
+  }
+
+  _nextCommentId() {
+    let max = -1;
+    const doc = this._commentsDoc();
+    if (!doc?.documentElement) return 0;
+    for (const comment of children(doc.documentElement, "comment")) {
+      const id = Number(wAttr(comment, "id"));
+      if (Number.isInteger(id) && id > max) max = id;
+    }
+    return max + 1;
+  }
+
+  _commentTargetParagraph(blockIndex, { rowIndex = null, colIndex = null } = {}) {
+    const doc = this.xmlDocs.get("word/document.xml");
+    const blocks = this._getBlockNodes();
+    const node = blocks[blockIndex];
+    if (!doc || !node) return null;
+    if (localName(node) === "p") return { doc, p: node };
+    if (localName(node) !== "tbl") return null;
+    const tr = children(node, "tr")[rowIndex ?? 0];
+    const tc = tr ? children(tr, "tc")[colIndex ?? 0] : null;
+    if (!tc) return null;
+    let p = children(tc, "p")[0] || null;
+    if (!p) {
+      p = createEl(doc, NS_W, "w:p");
+      tc.appendChild(p);
+    }
+    return { doc, p };
+  }
+
+  addComment(blockIndex, { rowIndex = null, colIndex = null, text = "", author = "Orca", initials = "" } = {}) {
+    const target = this._commentTargetParagraph(blockIndex, { rowIndex, colIndex });
+    const commentText = String(text ?? "");
+    if (!target || !commentText.trim()) return null;
+    const doc = this.xmlDocs.get("word/document.xml");
+    const commentsDoc = this._ensureCommentsDoc();
+    const id = this._nextCommentId();
+    const comment = createEl(commentsDoc, NS_W, "w:comment");
+    comment.setAttribute("w:id", String(id));
+    comment.setAttribute("w:author", String(author || "Orca"));
+    const initialsText = String(initials || author || "Orca").slice(0, 4);
+    comment.setAttribute("w:initials", initialsText);
+    comment.setAttribute("w:date", new Date().toISOString());
+    const cp = createEl(commentsDoc, NS_W, "w:p");
+    const cr = createEl(commentsDoc, NS_W, "w:r");
+    const ct = createEl(commentsDoc, NS_W, "w:t");
+    if (/^\s|\s$/.test(commentText)) ct.setAttribute("xml:space", "preserve");
+    ct.textContent = commentText;
+    cr.appendChild(ct);
+    cp.appendChild(cr);
+    comment.appendChild(cp);
+    commentsDoc.documentElement.appendChild(comment);
+
+    const p = target.p;
+    const start = createEl(doc, NS_W, "w:commentRangeStart");
+    start.setAttribute("w:id", String(id));
+    const end = createEl(doc, NS_W, "w:commentRangeEnd");
+    end.setAttribute("w:id", String(id));
+    const refRun = createEl(doc, NS_W, "w:r");
+    const ref = createEl(doc, NS_W, "w:commentReference");
+    ref.setAttribute("w:id", String(id));
+    refRun.appendChild(ref);
+    const pPr = child(p, "pPr");
+    p.insertBefore(start, pPr ? pPr.nextSibling : p.firstChild);
+    p.appendChild(end);
+    p.appendChild(refRun);
+
+    this.dirtyParts.add("word/comments.xml");
+    this.dirtyParts.add("word/document.xml");
+    return String(id);
+  }
+
+  updateComment(commentId, text) {
+    const doc = this._commentsDoc();
+    const id = String(commentId);
+    if (!doc?.documentElement) return false;
+    const comment = children(doc.documentElement, "comment").find(
+      (el) => String(wAttr(el, "id")) === id,
+    );
+    if (!comment) return false;
+    const commentText = String(text ?? "");
+    for (const oldP of [...children(comment, "p")]) comment.removeChild(oldP);
+    const cp = createEl(doc, NS_W, "w:p");
+    const cr = createEl(doc, NS_W, "w:r");
+    const ct = createEl(doc, NS_W, "w:t");
+    if (/^\s|\s$/.test(commentText)) ct.setAttribute("xml:space", "preserve");
+    ct.textContent = commentText;
+    cr.appendChild(ct);
+    cp.appendChild(cr);
+    comment.appendChild(cp);
+    this.dirtyParts.add("word/comments.xml");
+    return true;
+  }
+
+  deleteComment(commentId) {
+    const id = String(commentId);
+    let changed = false;
+    const commentsDoc = this._commentsDoc();
+    if (commentsDoc?.documentElement) {
+      for (const comment of [...children(commentsDoc.documentElement, "comment")]) {
+        if (String(wAttr(comment, "id")) === id) {
+          commentsDoc.documentElement.removeChild(comment);
+          changed = true;
+        }
+      }
+      if (changed) this.dirtyParts.add("word/comments.xml");
+    }
+    const doc = this.xmlDocs.get("word/document.xml");
+    if (doc?.documentElement) {
+      for (const tag of ["commentRangeStart", "commentRangeEnd", "commentReference"]) {
+        for (const el of [...descendants(doc.documentElement, tag)]) {
+          if (String(wAttr(el, "id")) !== id) continue;
+          const parent = el.parentNode;
+          if (parent) parent.removeChild(el);
+          if (
+            tag === "commentReference" &&
+            parent &&
+            localName(parent) === "r" &&
+            descendants(parent, "t").length === 0 &&
+            descendants(parent, "drawing").length === 0 &&
+            descendants(parent, "pict").length === 0
+          ) {
+            parent.parentNode?.removeChild(parent);
+          }
+          changed = true;
+        }
+      }
+      if (changed) this.dirtyParts.add("word/document.xml");
+    }
+    return changed;
+  }
+
   _ensureContentTypesDoc() {
     let ct = this.xmlDocs.get("[Content_Types].xml");
     if (!ct) {
@@ -1223,6 +1710,23 @@ export class DocxDocument {
       this.xmlDocs.set("[Content_Types].xml", ct);
     }
     return ct;
+  }
+
+  _ensureOverride(partName, contentType) {
+    const ct = this._ensureContentTypesDoc();
+    for (const override of descendants(ct.documentElement, "Override")) {
+      if (attr(override, "PartName") === partName) {
+        override.setAttribute("ContentType", contentType);
+        this.dirtyParts.add("[Content_Types].xml");
+        return override;
+      }
+    }
+    const override = createEl(ct, NS_CT, "Override");
+    override.setAttribute("PartName", partName);
+    override.setAttribute("ContentType", contentType);
+    ct.documentElement.appendChild(override);
+    this.dirtyParts.add("[Content_Types].xml");
+    return override;
   }
 
   _ensureImageDefaultContentType(ext, contentType) {

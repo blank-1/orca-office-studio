@@ -2,7 +2,12 @@
  * Lossless Excel (.xlsx / .xlsm) spreadsheet editor mounted inside Office Studio.
  */
 
-import { XlsxWorkbook, colIndexToLetters, formatCellRef } from "./ooxml/xlsx-model.mjs";
+import {
+  XlsxWorkbook,
+  colIndexToLetters,
+  formatCellRef,
+  translateFormulaReferences,
+} from "./ooxml/xlsx-model.mjs";
 import { t } from "./i18n.mjs";
 import { ICONS } from "./icons.mjs";
 
@@ -160,6 +165,23 @@ export function detectHeaderRow(data, range) {
   return hasText;
 }
 
+/**
+ * Compute the extended range produced by dragging the selection's fill handle.
+ * Dragging only extends below or to the right of the source selection.
+ */
+export function computeFillTarget(source, targetRow, targetCol) {
+  if (!source || !Number.isInteger(targetRow) || !Number.isInteger(targetCol)) return null;
+  const rowExt = targetRow > source.r1;
+  const colExt = targetCol > source.c1;
+  if (!rowExt && !colExt) return null;
+  return {
+    r0: source.r0,
+    c0: source.c0,
+    r1: rowExt ? targetRow : source.r1,
+    c1: colExt ? targetCol : source.c1,
+  };
+}
+
 export async function mountXlsxEditor(container, { bytes, fileType, readOnly, initialSheetIndex = 0, onDirty, onSaveRequest }) {
   const wb = await XlsxWorkbook.load(bytes);
 
@@ -195,6 +217,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
           <button data-act="filter" class="btn btn-icon icon-btn" title="筛选 / 取消筛选">${ICONS.filter}</button>
           <button data-act="freeze-pane" class="btn btn-icon icon-btn" title="冻结至当前单元格">${ICONS.freezePanes}</button>
           <button data-act="unfreeze-pane" class="btn btn-icon icon-btn" title="取消冻结窗格" disabled>${ICONS.unfreezePanes}</button>
+          <button data-act="merge-cells" class="btn btn-icon icon-btn" title="合并单元格" disabled>${ICONS.mergeCells}</button>
+          <button data-act="unmerge-cells" class="btn btn-icon icon-btn" title="取消合并单元格" disabled>${ICONS.unmergeCells}</button>
         </div>
         <div class="divider"></div>
         <div class="toolbar-group">
@@ -469,6 +493,14 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
       formulaInputEl.value = cell?.raw || "";
     }
     syncFormatControls(cell?.style || null);
+    qAct("merge-cells").disabled =
+      readOnly || (bounds.r0 === bounds.r1 && bounds.c0 === bounds.c1);
+    qAct("unmerge-cells").disabled =
+      readOnly ||
+      !data.merges.some(
+        (m) => !(m.r1 < bounds.r0 || m.r0 > bounds.r1 || m.c1 < bounds.c0 || m.c0 > bounds.c1),
+      );
+    renderFillHandle(data);
     if (scroll) {
       const target = gridWrapEl.querySelector(`td[data-r="${st.selRow}"][data-c="${st.selCol}"]`);
       target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -903,6 +935,169 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     document.addEventListener("keydown", onDocKeyDown, true);
   }
 
+  function mergeSelection() {
+    if (readOnly) return;
+    commitInlineCell(true);
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const bounds = selectionBounds(data);
+    if (bounds.r0 === bounds.r1 && bounds.c0 === bounds.c1) {
+      showClipboardStatus("请选择至少两个单元格", "Select at least two cells");
+      return;
+    }
+    const ok = mutate(() => wb.mergeCells(st.sheetIndex, bounds));
+    if (ok) {
+      st.selRow = bounds.r0;
+      st.selCol = bounds.c0;
+      st.extRow = bounds.r0;
+      st.extCol = bounds.c0;
+      render();
+      showClipboardStatus("已合并单元格", "Cells merged");
+    } else {
+      showClipboardStatus(
+        "无法合并：选区与现有合并单元格重叠",
+        "Cannot merge: selection overlaps an existing merge",
+      );
+    }
+  }
+
+  function unmergeSelection() {
+    if (readOnly) return;
+    commitInlineCell(true);
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const bounds = selectionBounds(data);
+    const ok = mutate(() => wb.unmergeCells(st.sheetIndex, bounds));
+    if (ok) showClipboardStatus("已取消合并单元格", "Cells unmerged");
+    else showClipboardStatus("选区不包含合并单元格", "No merged cells in selection");
+  }
+
+  function clearFillPreview() {
+    gridWrapEl.querySelectorAll("td.xlsx-cell.xlsx-fill-preview").forEach((td) => {
+      td.classList.remove("xlsx-fill-preview");
+    });
+  }
+
+  function fillFromSource(source, targetBounds) {
+    if (readOnly || !source || !targetBounds) return;
+    const data = wb.getSheetData(st.sheetIndex);
+    if (!data) return;
+    const bounds = {
+      r0: source.r0,
+      c0: source.c0,
+      r1: Math.max(source.r1, targetBounds.r1),
+      c1: Math.max(source.c1, targetBounds.c1),
+    };
+    if (bounds.r0 === bounds.r1 && bounds.c0 === bounds.c1) return;
+    if (
+      data.merges.some(
+        (m) => !(m.r1 < bounds.r0 || m.r0 > bounds.r1 || m.c1 < bounds.c0 || m.c0 > bounds.c1),
+      )
+    ) {
+      showClipboardStatus("填充范围不能包含合并单元格", "Fill range cannot contain merged cells");
+      return;
+    }
+    const height = source.r1 - source.r0 + 1;
+    const width = source.c1 - source.c0 + 1;
+    let changed = false;
+    const ok = mutate(() => {
+      for (let r = bounds.r0; r <= bounds.r1; r++) {
+        for (let c = bounds.c0; c <= bounds.c1; c++) {
+          if (r >= source.r0 && r <= source.r1 && c >= source.c0 && c <= source.c1) continue;
+          const srcR = source.r0 + (((r - source.r0) % height) + height) % height;
+          const srcC = source.c0 + (((c - source.c0) % width) + width) % width;
+          const srcCell = data.cells.get(`${srcR},${srcC}`);
+          const raw = srcCell?.raw || "";
+          const nextRaw = raw.startsWith("=")
+            ? `=${translateFormulaReferences(raw.slice(1), r - srcR, c - srcC)}`
+            : raw;
+          wb.setCellValue(st.sheetIndex, r, c, nextRaw);
+          if (srcCell?.style) applyClipboardStyle(st.sheetIndex, r, c, srcCell.style);
+          changed = true;
+        }
+      }
+      if (changed) {
+        st.selRow = bounds.r0;
+        st.selCol = bounds.c0;
+        st.extRow = bounds.r1;
+        st.extCol = bounds.c1;
+      }
+      return changed;
+    });
+    if (ok) {
+      showClipboardStatus(
+        `已填充至 ${formatCellRef(bounds.r1, bounds.c1)}`,
+        `Filled to ${formatCellRef(bounds.r1, bounds.c1)}`,
+      );
+    }
+  }
+
+  function startFillDrag(event, source) {
+    if (readOnly) return;
+    event.preventDefault();
+    event.stopPropagation();
+    commitInlineCell(true);
+    const origin = { ...source };
+    let latest = null;
+    const cellAt = (ev) =>
+      document.elementFromPoint?.(ev.clientX, ev.clientY)?.closest?.("td.xlsx-cell") || null;
+    const updatePreview = (targetBounds) => {
+      clearFillPreview();
+      if (!targetBounds) return;
+      gridWrapEl.querySelectorAll("td.xlsx-cell").forEach((td) => {
+        const r = Number(td.dataset.r);
+        const c = Number(td.dataset.c);
+        if (
+          r >= targetBounds.r0 &&
+          r <= targetBounds.r1 &&
+          c >= targetBounds.c0 &&
+          c <= targetBounds.c1 &&
+          !(r >= origin.r0 && r <= origin.r1 && c >= origin.c0 && c <= origin.c1)
+        ) {
+          td.classList.add("xlsx-fill-preview");
+        }
+      });
+    };
+    const handleMove = (ev) => {
+      const td = cellAt(ev);
+      if (!td) return;
+      const targetBounds = computeFillTarget(origin, Number(td.dataset.r), Number(td.dataset.c));
+      latest = targetBounds;
+      updatePreview(targetBounds);
+    };
+    const handleUp = (ev) => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      const td = cellAt(ev);
+      let targetBounds = latest;
+      if (td) {
+        targetBounds =
+          computeFillTarget(origin, Number(td.dataset.r), Number(td.dataset.c)) || targetBounds;
+      }
+      clearFillPreview();
+      if (targetBounds) fillFromSource(origin, targetBounds);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp, { once: true });
+  }
+
+  function renderFillHandle(data) {
+    gridWrapEl.querySelectorAll(".xlsx-fill-handle").forEach((el) => el.remove());
+    if (readOnly) return;
+    const bounds = selectionBounds(data);
+    const td = gridWrapEl.querySelector(
+      `td.xlsx-cell[data-r="${bounds.r1}"][data-c="${bounds.c1}"]`,
+    );
+    if (!td) return;
+    const handle = document.createElement("div");
+    handle.className = "xlsx-fill-handle";
+    const label = t("拖拽填充", "Drag to fill");
+    handle.title = label;
+    handle.setAttribute("aria-label", label);
+    handle.addEventListener("pointerdown", (event) => startFillDrag(event, bounds));
+    td.appendChild(handle);
+  }
+
   function render() {
     closeFilterPopup();
     metaEl.textContent =
@@ -923,6 +1118,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     qAct("filter").disabled = readOnly;
     qAct("freeze-pane").disabled = readOnly;
     qAct("unfreeze-pane").disabled = true;
+    qAct("merge-cells").disabled = true;
+    qAct("unmerge-cells").disabled = true;
     qAct("sheet-add").disabled = readOnly;
     qAct("sheet-rename").disabled = readOnly;
     qAct("sheet-del").disabled = readOnly || wb.sheetCount <= 1;
@@ -957,6 +1154,16 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
     }
     qAct("filter").classList.toggle("active", Boolean(data.autoFilter));
     qAct("unfreeze-pane").disabled = readOnly || (!data.freezeRows && !data.freezeCols);
+    {
+      const bounds = selectionBounds(data);
+      qAct("merge-cells").disabled =
+        readOnly || (bounds.r0 === bounds.r1 && bounds.c0 === bounds.c1);
+      qAct("unmerge-cells").disabled =
+        readOnly ||
+        !data.merges.some(
+          (m) => !(m.r1 < bounds.r0 || m.r0 > bounds.r1 || m.c1 < bounds.c0 || m.c0 > bounds.c1),
+        );
+    }
 
     // Build merge lookup
     const mergeMaster = new Map();
@@ -1209,6 +1416,8 @@ export async function mountXlsxEditor(container, { bytes, fileType, readOnly, in
   qAct("filter").addEventListener("click", toggleAutoFilter);
   qAct("freeze-pane").addEventListener("click", applyFreezeAtSelection);
   qAct("unfreeze-pane").addEventListener("click", clearFreezePanes);
+  qAct("merge-cells").addEventListener("click", mergeSelection);
+  qAct("unmerge-cells").addEventListener("click", unmergeSelection);
   qAct("save").addEventListener("click", () => { commitInlineCell(true); onSaveRequest(); });
   qAct("row-add").addEventListener("click", () => mutate(() => wb.insertRow(st.sheetIndex, st.selRow)));
   qAct("row-del").addEventListener("click", () => mutate(() => wb.deleteRow(st.sheetIndex, st.selRow)));
